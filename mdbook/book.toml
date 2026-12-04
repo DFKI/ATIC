@@ -1,0 +1,9 @@
+[book]
+authors = ["ATIC Team"]
+language = "en"
+src = "src"
+title = "ATIC Usage Documentation"
+
+[output.html]
+additional-css = ["all.min.css", "my.css"]
+additional-js = []
