@@ -27,20 +27,18 @@ import de.dfki.sds.atic.jenatic.AticVirtualGraphResponse;
 import de.dfki.sds.atic.jenatic.Fragment;
 import de.dfki.sds.atic.jenatic.FragmentSettings;
 import de.dfki.sds.atic.jenatic.InvocationContext;
+import de.dfki.sds.aticsqlite.BlobGraph;
 import de.dfki.sds.aticsqlite.Capabilities;
 import de.dfki.sds.aticsqlite.Database;
 import de.dfki.sds.aticsqlite.DatabaseLongLivedConnection;
 import de.dfki.sds.aticsqlite.DatabaseOptions;
 import de.dfki.sds.aticsqlite.FragmentStorage;
 import de.dfki.sds.aticsqlite.FragmentStorage.FragmentSettingsEntry;
-import de.dfki.sds.aticsqlite.RDFPatchEmitterTransactional;
-import de.dfki.sds.aticsqlite.RDFPatchListener;
 import de.dfki.sds.aticsqlite.SqliteAticDatasetGraph;
 import de.dfki.sds.aticsqlite.SqliteAticDatasetGraph.OntologyFormat;
 import de.dfki.sds.aticsqlite.SqliteAticGraph;
 import de.dfki.sds.aticsqlite.VueComponent;
 import de.dfki.sds.aticsqlite.bridge.RdfJsonBridge;
-import de.dfki.sds.rdfpatchsqlite.Converter;
 import io.javalin.Javalin;
 import io.javalin.config.JavalinConfig;
 import io.javalin.config.RoutesConfig;
@@ -109,13 +107,11 @@ import org.apache.jena.query.TxnType;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdfpatch.RDFPatch;
 import org.apache.jena.rdfpatch.RDFPatchOps;
-import org.apache.jena.rdfpatch.changes.RDFChangesBase;
 import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.riot.RDFFormat;
 import org.apache.jena.riot.RDFLanguages;
 import org.apache.jena.riot.RDFParser;
-import org.apache.jena.riot.system.StreamRDF;
 import org.apache.jena.sparql.core.Quad;
 import org.apache.jena.sparql.graph.GraphFactory;
 import org.apache.jena.system.Txn;
@@ -139,6 +135,7 @@ public class AticServer {
     private static final Logger LOGGER = Logger.getLogger(AticServer.class.getName());
 
     public static final String ATIC_ADMIN_SECRET_ENV = "ATIC_ADMIN_SECRET";
+    public static final String JWT_SECRET_ENV = "JWT_SECRET";
 
     private Javalin app;
 
@@ -353,7 +350,7 @@ public class AticServer {
         routes.get("/auth/me", this::getAuthMe);
         routes.post("/auth/logout", this::postLogout);
         routes.put("/auth/password", this::putPassword);
-        if(config.isAdminsecretEnabled() || config.isSwitchuserEnabled()) {
+        if (config.isAdminsecretEnabled() || config.isSwitchuserEnabled()) {
             routes.post("/auth/su/{username}", this::postSwitchUser);
         }
 
@@ -406,6 +403,19 @@ public class AticServer {
         routes.put("/session/{agentUsername}/{sessionId}/title", this::putSessionTitle);
 
         routes.post("/upload", this::postUpload);
+
+        // =========================================================================
+        //  BlobGraph endpoints
+        // =========================================================================
+        routes.post("/blob", this::postBlobUpload);
+        routes.get("/blob", this::getBlobList);
+        routes.get("/blob/serve/*", this::serveBlob);
+        routes.get("/blob/{path*}", this::getBlobUri);
+        routes.delete("/blob", this::deleteBlobs);
+        routes.put("/blob/rename", this::putBlobRename);
+        routes.post("/blob/copy", this::postBlobCopy);
+        routes.post("/blob/paste", this::postBlobPaste);
+        routes.post("/blob/move", this::postBlobMove);
 
         routes.get("/user", this::getQueryUser);
         routes.get("/users", this::getUsers);
@@ -1608,7 +1618,7 @@ public class AticServer {
 
         // read config parameters
         String graphUri = ctx.formParam("graph");
-        List<String> groups = ctx.formParams("group"); //it is the group URI (not group name)
+        Set<String> principalUris = new HashSet<>(ctx.formParams("group")); //it is the group URI (not group name)
 
         String permissionStr = ctx.formParam("permission");
         Permission permission = null;
@@ -1631,13 +1641,15 @@ public class AticServer {
         InvocationContext ictx = fromJavalinContext(ctx);
 
         // select graph
+        Node graphNode;
         SqliteAticGraph graph;
         datasetGraph.begin(ReadWrite.READ);
         try {
             if (graphUri != null) {
-                Node graphNode = NodeFactory.createURI(graphUri);
+                graphNode = NodeFactory.createURI(graphUri);
                 graph = (SqliteAticGraph) datasetGraph.getGraph(graphNode, ictx);
             } else {
+                graphNode = Quad.defaultGraphIRI;
                 graph = (SqliteAticGraph) datasetGraph.getDefaultGraph(ictx);
             }
         } catch (PermissionDeniedException e) {
@@ -1648,9 +1660,8 @@ public class AticServer {
             datasetGraph.end();
         }
 
-        // get uploaded files
         List<UploadedFile> files = ctx.uploadedFiles("file");
-
+        
         for (UploadedFile file : files) {
 
             // detect RDF language from filename
@@ -1658,139 +1669,657 @@ public class AticServer {
             if (lang == null) {
                 lang = Lang.TURTLE; // fallback
             }
-
-            boolean share = groups != null && !groups.isEmpty() && permission != null;
-
-            //TODO could be optimized later
-            Permission finalPermission = permission;
-            RDFPatchListener listener = null;
-            if (share) {
-                listener = new RDFPatchListener() {
-                    @Override
-                    public void handlePatch(RDFPatch patch) {
-                        Set<String> resourceUris = new HashSet<>();
-
-                        patch.apply(new RDFChangesBase() {
-                            @Override
-                            public void add(Node g, Node s, Node p, Node o) {
-
-                                //ignore special graphs for permission and group assignment
-                                g = Converter.unwrapNode(g);
-                                if (RDFPatchEmitterTransactional.isSpecialGraph(g)) {
-                                    return;
-                                }
-
-                                String suri = Converter.unwrapUri(s);
-                                String ouri = Converter.unwrapUri(o);
-                                resourceUris.add(suri);
-                                if (ouri != null) {
-                                    resourceUris.add(ouri);
-                                }
-                            }
-                        });
-
-                        Set<String> groupUris = new HashSet<>(groups);
-
-                        datasetGraph.executeWrite(() -> {
-                            datasetGraph.shareResources(
-                                    resourceUris,
-                                    groupUris,
-                                    finalPermission,
-                                    ictx
-                            );
-                        });
-                    }
-                };
-
-                datasetGraph.addListener(listener);
-            }
-
-            //write fast into graph
+            
             datasetGraph.begin(ReadWrite.WRITE);
             try (InputStream in = file.content()) {
-                // Create StreamRDF sink from your graph
-                StreamRDF streamRDF = graph.asStreamRDF(ictx, bufferSize, batchSize, -1);
+                Graph g = RDFParser.create()
+                    .source(in)
+                    .lang(lang)
+                    .toGraph();
 
-                // Start streaming
-                streamRDF.start();
-
-                // Use Jena RDFParser to send triples directly to StreamRDF
-                RDFParser.create()
-                        .source(in)
-                        .lang(lang)
-                        .parse(streamRDF);
-
-                // Finish streaming
-                streamRDF.finish();
-
+                datasetGraph.addAndShare(g, graphNode, bufferSize, permission, principalUris, ictx);
+                
                 datasetGraph.commit();
-
+                
             } catch (Exception e) {
                 datasetGraph.abort();
                 throw new RuntimeException("Failed to process file: " + file.filename(), e);
             } finally {
                 datasetGraph.end();
             }
-
-            if (share) {
-                datasetGraph.removeListener(listener);
-            }
-
-            /*
-            // share resources if requested
-            if (groups != null && !groups.isEmpty() && permission != null) {
-
-                Model model = ModelFactory.createDefaultModel();
-
-                datasetGraph.begin(ReadWrite.WRITE);
-                try (InputStream in = file.content()) {
-                    RDFDataMgr.read(model, in, lang);
-
-                    // collect resources
-                    Set<Resource> resources = new HashSet<>();
-
-                    model.listStatements().forEachRemaining(stmt -> {
-
-                        Resource s = stmt.getSubject();
-                        if (s.isURIResource()) {
-                            resources.add(s);
-                        }
-
-                        RDFNode o = stmt.getObject();
-                        if (o.isResource()) {
-                            Resource r = o.asResource();
-                            if (r.isURIResource()) {
-                                resources.add(r);
-                            }
-                        }
-                    });
-
-                    // convert to URI set
-                    Set<String> resourceUris = resources.stream()
-                            .map(Resource::getURI)
-                            .collect(Collectors.toSet());
-
-                    Set<String> groupUris = new HashSet<>(groups);
-
-                    datasetGraph.shareResources(
-                            resourceUris,
-                            groupUris,
-                            permission,
-                            ictx
-                    );
-
-                    datasetGraph.commit();
-
-                } catch (Exception e) {
-                    datasetGraph.abort();
-                    throw new RuntimeException("Failed to process file: " + file.filename(), e);
-                } finally {
-                    datasetGraph.end();
-                }
-            }*/
+            
         }
 
         ctx.status(200).result("Upload successful");
+    }
+
+    // =========================================================================
+    //  BlobGraph REST endpoints
+    // =========================================================================
+    /**
+     * POST /blob — upload one or more files.
+     *
+     * <p>
+     * Accepts multipart form data with the following fields:
+     * <ul>
+     * <li>file — one or more uploaded files</li>
+     * <li>path (optional) — logical path prefix for stored files; if absent the original filename is used directly</li>
+     * </ul>
+     *
+     * <p>
+     * Each uploaded file is stored in the BlobGraph with a content-addressed identity (SHA-256). The response returns the blob URIs.
+     */
+    private void postBlobUpload(Context ctx) {
+        InvocationContext ictx = fromJavalinContext(ctx);
+        BlobGraph blobGraph = datasetGraph.getBlobGraph();
+
+        // Resolve the logical path prefix (may contain wildcards for directories)
+        String pathPrefix = ctx.formParam("path");
+
+        List<UploadedFile> files = ctx.uploadedFiles("file");
+        if (files.isEmpty()) {
+            ctx.status(400).json(Map.of(
+                    "success", false,
+                    "error", "No files uploaded. Send a 'file' multipart field."
+            ));
+            return;
+        }
+
+        List<Map<String, String>> results = new ArrayList<>();
+
+        for (UploadedFile uploadedFile : files) {
+            String originalFilename = uploadedFile.filename();
+            // Build logical filepath, normalized to always start with "/"
+            String logicalPath;
+            boolean fullPath = "true".equals(ctx.formParam("fullPath"));
+            if (pathPrefix != null && !pathPrefix.isBlank()) {
+                if (fullPath) {
+                    // Client provided the full logical path including filename
+                    logicalPath = pathPrefix;
+                } else {
+                    // Ensure prefix starts with "/"
+                    if (!pathPrefix.startsWith("/")) {
+                        pathPrefix = "/" + pathPrefix;
+                    }
+                    logicalPath = pathPrefix.endsWith("/")
+                            ? pathPrefix + originalFilename
+                            : pathPrefix + "/" + originalFilename;
+                }
+            } else {
+                logicalPath = "/" + originalFilename;
+            }
+            // Normalize: collapse double slashes, remove trailing slash
+            logicalPath = normalizePath(logicalPath);
+            // Make effectively final for lambda capture
+            final String finalLogicalPath = logicalPath;
+
+            try {
+                InputStream content = uploadedFile.content();
+                String mimeType = uploadedFile.contentType();
+                if (mimeType == null || mimeType.isBlank()) {
+                    mimeType = "application/octet-stream";
+                }
+                // Make captured vars effectively final for lambda
+                final InputStream fileContent = content;
+                final String finalMimeType = mimeType;
+
+                // Save and capture the returned blob URI
+                org.apache.jena.graph.Node[] blobNodeHolder = new org.apache.jena.graph.Node[1];
+                datasetGraph.executeWrite(() -> {
+                    blobNodeHolder[0] = blobGraph.saveByPath(finalLogicalPath, originalFilename, finalMimeType, fileContent, ictx);
+                });
+                String blobUri = blobNodeHolder[0].getURI();
+
+                Map<String, String> entry = new LinkedHashMap<>();
+                entry.put("filepath", logicalPath);
+                entry.put("filename", originalFilename);
+                entry.put("mimeType", mimeType);
+                entry.put("blobUri", blobUri);
+                entry.put("sha256", blobUri.substring(BlobGraph.NS_BLOB.length()));
+                results.add(entry);
+            } catch (Exception e) {
+                Map<String, String> entry = new LinkedHashMap<>();
+                entry.put("filename", originalFilename);
+                entry.put("error", e.getMessage());
+                results.add(entry);
+            }
+        }
+
+        ctx.status(201).json(Map.of(
+                "success", true,
+                "count", results.size(),
+                "blobs", results
+        ));
+    }
+
+    /**
+     * GET /blob — list blobs, optionally filtered by a folder prefix.
+     *
+     * <p>
+     * Query parameters:
+     * <ul>
+     * <li>path (optional) — list only files under this directory prefix</li>
+     * </ul>
+     *
+     * <p>
+     * Returns a JSON object with a "blobs" array; each entry contains {@code filepath}, {@code filename}, {@code mimeType}, {@code blobUri}, and
+     * {@code sha256}.
+     */
+    private void getBlobList(Context ctx) {
+        String accept = ctx.header("Accept");
+        HandlerType method = ctx.method();
+
+        //HTML version for human
+        if (HandlerType.GET.equals(method) && accept != null && accept.contains("text/html")) {
+            try (InputStream is = AticServer.class.getResourceAsStream(
+                    "/de/dfki/sds/aticserver/www/app/blob.html")) {
+                if (is == null) {
+                    ctx.status(404).result("blob.html not found");
+                    return;
+                }
+                String html = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+                ctx.html(html);
+                return;
+            } catch (IOException ex) {
+                throw new RuntimeException(ex);
+            }
+        }
+        
+        InvocationContext ictx = fromJavalinContext(ctx);
+        BlobGraph blobGraph = datasetGraph.getBlobGraph();
+
+        String folder = ctx.queryParam("path");
+        if (folder == null || folder.isBlank()) {
+            folder = "";
+        }
+
+        final String fp = folder;
+        // All DB access inside a single read transaction
+        List<JSONObject> blobs = datasetGraph.calculateRead(() -> {
+            List<JSONObject> entries = blobGraph.list(fp, ictx);
+            List<JSONObject> result = new ArrayList<>();
+            for (JSONObject entry : entries) {
+                if (!entry.optBoolean("isFolder")) {
+                    entry.put("blobUri", blobGraph.getURI(entry.getString("path"), ictx));
+                    entry.put("sha256", blobGraph.getSHA256(entry.getString("path"), ictx));
+                    String mimeType = blobGraph.getMimeTypeByPath(entry.getString("path"), ictx);
+                    if (mimeType != null) {
+                        entry.put("mimeType", mimeType);
+                    }
+                }
+                result.add(entry);
+            }
+            return result;
+        });
+
+        JSONObject result = new JSONObject();
+        result.put("path", fp);
+        result.put("count", blobs.size());
+        result.put("blobs", new JSONArray(blobs));
+
+        ctx.json(result.toString());
+    }
+
+    /**
+     * GET /blob/{path} — return the blob URI (and sha256) for a logical filepath.
+     */
+    private void getBlobUri(Context ctx) {
+        InvocationContext ictx = fromJavalinContext(ctx);
+        BlobGraph blobGraph = datasetGraph.getBlobGraph();
+
+        String filepath = ctx.pathParam("path");
+
+        try {
+            // All reads inside a single read transaction
+            String[] info = datasetGraph.calculateRead(() -> {
+                return new String[]{
+                    blobGraph.getURI(filepath, ictx),
+                    blobGraph.getSHA256(filepath, ictx)
+                };
+            });
+
+            ctx.json(Map.of(
+                    "filepath", filepath,
+                    "blobUri", info[0],
+                    "sha256", info[1]
+            ));
+        } catch (IllegalStateException e) {
+            ctx.status(404).json(Map.of(
+                    "success", false,
+                    "error", "File not found: " + filepath
+            ));
+        }
+    }
+
+    /**
+     * GET /blob/serve/* — stream blob content with the correct MIME type.
+     *
+     * <p>Supports two addressing modes (detected automatically):
+     * <ul>
+     *   <li><b>Path-based</b>: {@code /blob/serve/photos/vacation.jpg} — resolves via the pointer table</li>
+     *   <li><b>URI-based</b>: {@code /blob/serve/urn:atic:blob:abc123...} — direct content-addressed lookup</li>
+     * </ul>
+     */
+    private void serveBlob(Context ctx) throws IOException {
+        InvocationContext ictx = fromJavalinContext(ctx);
+        BlobGraph blobGraph = datasetGraph.getBlobGraph();
+
+        String rawPath = ctx.path();
+        String resource = rawPath.startsWith("/blob/serve/")
+                ? rawPath.substring("/blob/serve/".length())
+                : rawPath;
+
+        InputStream is;
+        String mimeType;
+
+        try {
+            // Detect addressing mode: URI or path
+            if (resource.startsWith(BlobGraph.NS_BLOB)) {
+                // URI-based: /blob/serve/urn:atic:blob:{sha256}
+                // getMimeType needs DB access (query pointer table for mimeType)
+                final String blobUri = resource;
+                mimeType = datasetGraph.calculateRead(() -> blobGraph.getMimeType(blobUri, ictx));
+                // loadContent does not need DB access (string parsing + file read only)
+                is = blobGraph.loadContent(resource, ictx);
+            } else {
+                resource = "/" + resource.replaceFirst("^/+", "");
+                
+                // Path-based: /blob/serve/photos/vacation.jpg
+                String pathForLookup = resource;
+                String[] info = datasetGraph.calculateRead(() -> new String[]{
+                    blobGraph.getSHA256(pathForLookup, ictx),
+                    blobGraph.getMimeTypeByPath(pathForLookup, ictx)
+                });
+                String sha256 = info[0];
+                mimeType = info[1];
+
+                if (sha256 == null || sha256.isBlank()) {
+                    ctx.status(404).result("File not found: " + pathForLookup);
+                    return;
+                }
+
+                is = datasetGraph.calculateRead(() -> blobGraph.loadContentByPath(pathForLookup, ictx));
+            }
+        } catch (IllegalStateException e) {
+            ctx.status(404).result("Blob not found: " + resource);
+            return;
+        }
+
+        // Fallback MIME type
+        if (mimeType == null) {
+            mimeType = "application/octet-stream";
+        }
+
+        String filename;
+        if (resource.startsWith(BlobGraph.NS_BLOB)) {
+            // Extract the hash (last segment) as a fallback name
+            filename = resource.substring(resource.lastIndexOf(':') + 1);
+        } else {
+            filename = new File(resource).getName();
+        }
+
+        ctx.status(200);
+        ctx.contentType(mimeType);
+        ctx.header(
+                "Content-Disposition",
+                "inline; filename=\"" + filename + "\""
+        );
+
+        // Do NOT close the stream here.
+        // Javalin consumes and closes it while writing the response.
+        ctx.result(is);
+    }
+
+    /**
+     * DELETE /blob — delete one or more blobs by URI.
+     *
+     * <p>
+     * Accepts a JSON body with either:
+     * <ul>
+     * <li>{@code "uris": ["urn:atic:blob:...", ...]} — delete by blob URI</li>
+     * <li>{@code "paths": ["/some/path", ...]} — delete by logical filepath</li>
+     * </ul>
+     *
+     * <p>
+     * Returns a JSON summary of deleted files.
+     */
+    private void deleteBlobs(Context ctx) {
+        InvocationContext ictx = fromJavalinContext(ctx);
+        BlobGraph blobGraph = datasetGraph.getBlobGraph();
+
+        JSONObject body;
+        try {
+            body = new JSONObject(ctx.body());
+        } catch (JSONException e) {
+            ctx.status(400).json(Map.of(
+                    "success", false,
+                    "error", "Invalid JSON body"
+            ));
+            return;
+        }
+
+        // Holder: effectively final, set inside executeWrite
+        Object[] resultHolder = new Object[1];
+
+        // All operations inside a single write transaction
+        datasetGraph.executeWrite(() -> {
+            List<String> deleted = new ArrayList<>();
+            List<Map<String, String>> errors = new ArrayList<>();
+
+            // Delete by blob URI
+            if (body.has("uris")) {
+                JSONArray uriArray = body.optJSONArray("uris");
+                if (uriArray != null) {
+                    for (int i = 0; i < uriArray.length(); i++) {
+                        if (uriArray.isNull(i)) {
+                            continue;
+                        }
+                        String blobUri = uriArray.optString(i);
+                        if (blobUri == null || blobUri.isEmpty()) {
+                            continue;
+                        }
+                        try {
+                            String sha256;
+                            if (blobUri.startsWith(BlobGraph.NS_BLOB)) {
+                                sha256 = blobUri.substring(BlobGraph.NS_BLOB.length());
+                            } else {
+                                sha256 = blobUri;
+                            }
+                            List<String> filepaths = blobGraph.getPaths(sha256, ictx);
+                            for (String filepath : filepaths) {
+                                blobGraph.deleteByPath(filepath, ictx);
+                                deleted.add(filepath);
+                            }
+                        } catch (Exception e) {
+                            errors.add(Map.of("uri", blobUri, "error", e.getMessage()));
+                        }
+                    }
+                }
+            }
+
+            // Delete by logical filepath
+            if (body.has("paths")) {
+                JSONArray pathArray = body.optJSONArray("paths");
+                if (pathArray != null) {
+                    for (int i = 0; i < pathArray.length(); i++) {
+                        if (pathArray.isNull(i)) {
+                            continue;
+                        }
+                        String filepath = pathArray.optString(i);
+                        if (filepath == null || filepath.isEmpty()) {
+                            continue;
+                        }
+                        try {
+                            blobGraph.deleteByPath(filepath, ictx);
+                            deleted.add(filepath);
+                        } catch (Exception e) {
+                            errors.add(Map.of("path", filepath, "error", e.getMessage()));
+                        }
+                    }
+                }
+            }
+
+            // Capture results (array index 0=deleted list, 1=errors list)
+            resultHolder[0] = new Object[]{deleted, errors};
+        });
+
+        // Extract results
+        @SuppressWarnings("unchecked")
+        Object[] result = (Object[]) resultHolder[0];
+        List<String> deleted = result != null ? (List<String>) result[0] : new ArrayList<>();
+        List<Map<String, String>> errors = result != null ? (List<Map<String, String>>) result[1] : new ArrayList<>();
+
+        ctx.json(Map.of(
+                "success", true,
+                "deleted", deleted.size(),
+                "deletedPaths", deleted,
+                "errors", errors
+        ));
+    }
+
+    /**
+     * PUT /blob/rename — rename (move) a single file.
+     *
+     * <p>
+     * JSON body:
+     * <ul>
+     * <li>{@code "sourcePath"} — current logical filepath</li>
+     * <li>{@code "targetPath"} — new logical filepath</li>
+     * </ul>
+     */
+    private void putBlobRename(Context ctx) {
+        InvocationContext ictx = fromJavalinContext(ctx);
+        BlobGraph blobGraph = datasetGraph.getBlobGraph();
+
+        JSONObject body;
+        try {
+            body = new JSONObject(ctx.body());
+        } catch (JSONException e) {
+            ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body"));
+            return;
+        }
+
+        String sourcePath = body.optString("sourcePath");
+        String targetPath = body.optString("targetPath");
+        if (sourcePath == null || targetPath == null) {
+            ctx.status(400).json(Map.of("success", false, "error", "Missing required field: sourcePath and targetPath"));
+            return;
+        }
+        // Normalize to absolute paths starting with "/"
+        sourcePath = normalizePath(sourcePath);
+        targetPath = normalizePath(targetPath);
+
+        try {
+            // Move is a write operation
+            final String sp = sourcePath;
+            final String tp = targetPath;
+            datasetGraph.executeWrite(() -> blobGraph.move(sp, tp, ictx));
+            ctx.json(Map.of(
+                    "success", true,
+                    "sourcePath", sourcePath,
+                    "targetPath", targetPath
+            ));
+        } catch (Exception e) {
+            ctx.status(400).json(Map.of(
+                    "success", false,
+                    "error", e.getMessage()
+            ));
+        }
+    }
+
+    /**
+     * POST /blob/copy — copy a file, saving the source path into the session clipboard.
+     *
+     * <p>
+     * JSON body:
+     * <ul>
+     * <li>{@code "path"} — logical filepath to copy</li>
+     * </ul>
+     */
+    private void postBlobCopy(Context ctx) {
+        InvocationContext ictx = fromJavalinContext(ctx);
+        BlobGraph blobGraph = datasetGraph.getBlobGraph();
+
+        JSONObject body;
+        try {
+            body = new JSONObject(ctx.body());
+        } catch (JSONException e) {
+            ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body"));
+            return;
+        }
+
+        String sourcePath = body.optString("path");
+        if (sourcePath == null) {
+            ctx.status(400).json(Map.of("success", false, "error", "Missing required field: path"));
+            return;
+        }
+
+        // Validate source exists — read operation
+        String[] info;
+        try {
+            info = datasetGraph.calculateRead(() -> new String[]{
+                blobGraph.getURI(sourcePath, ictx),
+                blobGraph.getSHA256(sourcePath, ictx)
+            });
+        } catch (Exception e) {
+            ctx.status(404).json(Map.of(
+                    "success", false,
+                    "error", "File not found: " + sourcePath
+            ));
+            return;
+        }
+
+        // Save clipboard in session
+        ctx.sessionAttribute("blobClipboard", sourcePath);
+        ctx.json(Map.of(
+                "success", true,
+                "clipboard", sourcePath,
+                "blobUri", info[0],
+                "sha256", info[1]
+        ));
+    }
+
+    /**
+     * POST /blob/paste — paste the clipboard path under a destination folder.
+     *
+     * <p>
+     * JSON body:
+     * <ul>
+     * <li>{@code "destFolder"} — destination folder path (e.g. "photos" or "/")</li>
+     * </ul>
+     */
+    private void postBlobPaste(Context ctx) {
+        InvocationContext ictx = fromJavalinContext(ctx);
+        BlobGraph blobGraph = datasetGraph.getBlobGraph();
+
+        JSONObject body;
+        try {
+            body = new JSONObject(ctx.body());
+        } catch (JSONException e) {
+            ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body"));
+            return;
+        }
+
+        String clipboardPath = ctx.sessionAttribute("blobClipboard");
+        String destFolder = body.optString("destFolder");
+        if (clipboardPath == null || clipboardPath.isBlank()) {
+            ctx.status(400).json(Map.of("success", false, "error", "Clipboard is empty. Copy a file first."));
+            return;
+        }
+        if (destFolder == null) {
+            destFolder = "";
+        }
+        // Normalize destFolder
+        if (!destFolder.startsWith("/")) {
+            destFolder = "/" + destFolder;
+        }
+        destFolder = normalizePath(destFolder);
+
+        String baseName = new File(clipboardPath).getName();
+        String targetPath = destFolder.equals("/")
+                ? "/" + baseName
+                : destFolder + "/" + baseName;
+        targetPath = normalizePath(targetPath);
+        // Make effectively final for lambda capture
+        final String finalTargetPath = targetPath;
+
+        try {
+            // Copy is a write operation
+            datasetGraph.executeWrite(() -> blobGraph.copy(clipboardPath, finalTargetPath, ictx));
+            ctx.json(Map.of(
+                    "success", true,
+                    "source", clipboardPath,
+                    "target", targetPath
+            ));
+        } catch (Exception e) {
+            ctx.status(400).json(Map.of(
+                    "success", false,
+                    "error", e.getMessage()
+            ));
+        }
+    }
+
+    /**
+     * POST /blob/move — move a file to a different folder or rename it.
+     *
+     * <p>
+     * JSON body:
+     * <ul>
+     * <li>{@code "sourcePath"} — current logical filepath</li>
+     * <li>{@code "destFolder"} — destination folder path</li>
+     * </ul>
+     */
+    private void postBlobMove(Context ctx) {
+        InvocationContext ictx = fromJavalinContext(ctx);
+        BlobGraph blobGraph = datasetGraph.getBlobGraph();
+
+        JSONObject body;
+        try {
+            body = new JSONObject(ctx.body());
+        } catch (JSONException e) {
+            ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body"));
+            return;
+        }
+
+        String sourcePath = body.optString("sourcePath");
+        String destFolder = body.optString("destFolder");
+        if (sourcePath == null) {
+            ctx.status(400).json(Map.of("success", false, "error", "Missing required field: sourcePath"));
+            return;
+        }
+        if (destFolder == null) {
+            destFolder = "";
+        }
+        // Normalize destFolder
+        if (!destFolder.startsWith("/")) {
+            destFolder = "/" + destFolder;
+        }
+        destFolder = normalizePath(destFolder);
+
+        String baseName = new File(sourcePath).getName();
+        String targetPath = destFolder.equals("/")
+                ? "/" + baseName
+                : destFolder + "/" + baseName;
+        targetPath = normalizePath(targetPath);
+        // Make effectively final for lambda capture
+        final String finalTargetPath = targetPath;
+
+        try {
+            // Move is a write operation
+            datasetGraph.executeWrite(() -> blobGraph.move(sourcePath, finalTargetPath, ictx));
+            ctx.json(Map.of(
+                    "success", true,
+                    "sourcePath", sourcePath,
+                    "targetPath", targetPath
+            ));
+        } catch (Exception e) {
+            ctx.status(400).json(Map.of(
+                    "success", false,
+                    "error", e.getMessage()
+            ));
+        }
+    }
+
+    /**
+     * Normalize a filepath so it always starts with "/". Collapses multiple slashes and removes a trailing slash (unless it's just "/").
+     */
+    private static String normalizePath(String path) {
+        if (path == null || path.isEmpty()) {
+            return "/";
+        }
+        // Ensure leading slash
+        if (!path.startsWith("/")) {
+            path = "/" + path;
+        }
+        // Collapse multiple slashes
+        while (path.contains("//")) {
+            path = path.replace("//", "/");
+        }
+        // Remove trailing slash (except root)
+        if (path.length() > 1 && path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        return path;
     }
 
     //------------------------------------

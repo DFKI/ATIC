@@ -55,6 +55,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -152,13 +153,15 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
 
     private SystemAticGraph systemGraph;
 
+    private BlobGraph blobGraph;
+
     private Capabilities capabilities;
 
     private InvexEmbedded invexEmbedded;
     private Map<String, InvocationContext> invexProcessIdToContext;
     
     private FragmentStorage fragmentStorage;
-    
+
     private VueComponentStorage vueComponentStorage;
 
     public SqliteAticDatasetGraph(Database db) {
@@ -181,6 +184,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
         this.agentSessionManager = new AgentSessionManager();
         this.capabilities = capabilities;
         this.systemGraph = new SystemAticGraph(this);
+        this.blobGraph = new BlobGraph(this);
         if (mainListener != null) {
             this.rdfPatchEmitter.addListener(mainListener);
         }
@@ -237,7 +241,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
         bootstrapSparqlFunctions();
 
         bootstrapInvex();
-        
+
         this.executeWrite(() -> {
             try {
                 fragmentStorage.bootstrap();
@@ -245,7 +249,15 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
                 throw new RuntimeException("Failed to bootstrap fragment storage", ex);
             }
         });
-        
+
+        this.executeWrite(() -> {
+            try {
+                blobGraph.bootstrap();
+            } catch (SQLException ex) {
+                throw new RuntimeException("Failed to bootstrap fragment storage", ex);
+            }
+        });
+
         this.executeWrite(() -> {
             try {
                 vueComponentStorage.bootstrap();
@@ -253,7 +265,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
                 throw new RuntimeException("Failed to bootstrap vue component storage", ex);
             }
         });
-        
+
         this.executeWrite(() -> {
             try {
                 bootstrapIndices();
@@ -940,7 +952,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
             );
         }
     }
-    
+
     public Group getGroup(int groupId, InvocationContext ctx) {
 
         try {
@@ -3065,7 +3077,12 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
     }
 
     public AticGraph getSystemGraph() {
+        //TODO maybe just return systemGraph;
         return getGraph(SystemAticGraph.node, false, InvocationContext.EMPTY);
+    }
+
+    public BlobGraph getBlobGraph() {
+        return blobGraph;
     }
 
     /**
@@ -3087,6 +3104,11 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
         //special system graph name
         if (graphNode.equals(SystemAticGraph.node)) {
             return systemGraph;
+        }
+
+        //special system graph name
+        if (graphNode.equals(BlobGraph.node)) {
+            return blobGraph;
         }
 
         ctx = InvocationContext.fromContextIfEmpty(ctx, context);
@@ -3298,6 +3320,9 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
             if (graphNode.equals(SystemAticGraph.node)) {
                 continue;
             }
+            if (graphNode.equals(BlobGraph.node)) {
+                continue;
+            }
 
             IdAndUri idAndUri;
             try {
@@ -3338,9 +3363,20 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
 
         graphMap.put(key, sqliteAticGraph);
 
+        //TODO add blobgraph somewhere here
+        List<AticGraph> aticGraphs = new ArrayList<>();
+
         //in-memory union to allow to get a union of database-backed graphs and special system graph
         if (requested.contains(SystemAticGraph.node)) {
-            return new UnionAticGraph(sqliteAticGraph, systemGraph);
+            aticGraphs.add(systemGraph);
+        }
+        if (requested.contains(BlobGraph.node)) {
+            aticGraphs.add(blobGraph);
+        }
+
+        if (requested.contains(SystemAticGraph.node) || requested.contains(BlobGraph.node)) {
+            aticGraphs.add(0, sqliteAticGraph);
+            return new UnionAticGraph(aticGraphs.toArray(new AticGraph[0]));
         }
 
         return sqliteAticGraph;
@@ -3421,6 +3457,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
 
             //always the system graph
             nodes.add(SystemAticGraph.node);
+            nodes.add(BlobGraph.node);
 
             return nodes.iterator();
 
@@ -3439,6 +3476,10 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
     @Override
     public boolean containsGraph(Node graphNode, InvocationContext ctx) {
         if (graphNode.equals(SystemAticGraph.node)) {
+            return true;
+        }
+
+        if (graphNode.equals(BlobGraph.node)) {
             return true;
         }
 
@@ -3509,6 +3550,10 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
     public void addGraph(Node graphName, Graph graph, InvocationContext ctx) {
 
         if (graphName.equals(SystemAticGraph.node)) {
+            throw new IllegalStateException("Graph already exists: " + graphName);
+        }
+
+        if (graphName.equals(BlobGraph.node)) {
             throw new IllegalStateException("Graph already exists: " + graphName);
         }
 
@@ -3586,6 +3631,10 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
      */
     public void addVirtualGraph(Node graphName, String factoryMethodPath, JSONObject config, InvocationContext ctx) {
         if (graphName.equals(SystemAticGraph.node)) {
+            throw new IllegalStateException("Graph already exists: " + graphName);
+        }
+
+        if (graphName.equals(BlobGraph.node)) {
             throw new IllegalStateException("Graph already exists: " + graphName);
         }
 
@@ -3736,6 +3785,10 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
             throw new IllegalArgumentException("Cannot delete system graph");
         }
 
+        if (graphName.equals(BlobGraph.node)) {
+            throw new IllegalArgumentException("Cannot delete blob graph");
+        }
+
         ctx = InvocationContext.fromContextIfEmpty(ctx, context);
 
         boolean enableAC = !isAdmin(ctx);
@@ -3850,6 +3903,30 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
     }
 
     //triple management ======================================================
+    /**
+     * Resolves the given resources in bulk and populates the corresponding resource, predicate, and permission caches.
+     *
+     * <p>
+     * Access control is enabled for non-administrative invocations and disabled for administrators. Resource resolution is delegated to
+     * {@link AticGraphUtils#bulkResolveResources}, which performs the database operations.
+     *
+     * @param resources the set of resources to resolve
+     * @param ctx the invocation context used to determine permissions and access rights
+     * @throws RuntimeException if a database error occurs during resource resolution
+     */
+    @Override
+    public void addResources(Set<Node> resources, InvocationContext ctx) {
+        Map<Node, Long> resourceCache = new HashMap<>(resources.size());
+        Map<Node, Permission> permissionCache = new HashMap<>(resources.size());
+        Map<Node, Long> predicateCache = new HashMap<>(0);
+        boolean enableAC = !this.isAdmin(ctx);
+        try {
+            AticGraphUtils.bulkResolveResources(resources, ctx, db, true, enableAC, resourceCache, predicateCache, permissionCache, this);
+        } catch (SQLException ex) {
+            throw new RuntimeException(ex);
+        }
+    }
+
     /**
      * Adds a single triple to the specified graph. If {@code g} is null, uses the default graph. Throws {@link org.apache.jena.shared.AddDeniedException} for
      * union graphs. Delegates to {@link SqliteAticGraph#add(org.apache.jena.graph.Triple, InvocationContext)} for edit access control.
@@ -4482,7 +4559,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
     public VueComponentStorage getVueComponentStorage() {
         return vueComponentStorage;
     }
-    
+
     //==========================================================
     //extra
     /**
@@ -4719,13 +4796,125 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
         DefinitionConstructor constructor = new DefinitionConstructor();
 
         List<JSONObject> templates = constructor.buildSuggestedTemplates(analyzer);
-        
+
         return templates;
     }
 
     public enum OntologyFormat {
         RDFS,
         OWL
+    }
+    
+    /**
+     * Adds all triples from {@code inputGraph} to {@code targetGraph}, using the specified buffer size. Blank nodes are replaced with generated URIs to ensure
+     * that they can be referenced as resources. All URI resources occurring as subjects or objects, including the generated URIs for blank nodes, are shared
+     * with the given principals and permission.
+     *
+     * <p>
+     * Each distinct blank node is assigned a unique URN, which is consistently reused wherever that blank node occurs in the input graph.
+     * </p>
+     *
+     * @param inputGraph the graph containing the triples to add
+     * @param targetGraph the destination graph
+     * @param bufferSize the buffer size used when writing triples to the destination graph
+     * @param permission the permission granted to the specified principals; use {@code null} to not share
+     * @param principalUris the URIs of the principals with whom the resources are shared
+     * @param ctx the invocation context used to access the graph and perform sharing
+     */
+    public void addAndShare(
+            Graph inputGraph,
+            Node targetGraph,
+            int bufferSize,
+            Permission permission,
+            Set<String> principalUris,
+            InvocationContext ctx) {
+        addAndShare(inputGraph, targetGraph, bufferSize, permission, principalUris, null, ctx);
+    }
+
+    /**
+     * Adds all triples from {@code inputGraph} to {@code targetGraph}, using the specified buffer size. Blank nodes are replaced with generated URIs to ensure
+     * that they can be referenced as resources. All URI resources occurring as subjects or objects, including the generated URIs for blank nodes, are shared
+     * with the given principals and permission.
+     *
+     * <p>
+     * Each distinct blank node is assigned a unique URN, which is consistently reused wherever that blank node occurs in the input graph.
+     * </p>
+     *
+     * @param inputGraph the graph containing the triples to add
+     * @param targetGraph the destination graph
+     * @param bufferSize the buffer size used when writing triples to the destination graph
+     * @param permission the permission granted to the specified principals; use {@code null} to not share
+     * @param principalUris the URIs of the principals with whom the resources are shared
+     * @param exclude return true to exclude nodes from sharing
+     * @param ctx the invocation context used to access the graph and perform sharing
+     */
+    public void addAndShare(
+            Graph inputGraph,
+            Node targetGraph,
+            int bufferSize,
+            Permission permission,
+            Set<String> principalUris,
+            Predicate<Node> exclude,
+            InvocationContext ctx) {
+
+        SqliteAticGraph aticGraph = (SqliteAticGraph) getGraph(targetGraph, ctx);
+
+        Set<String> shareResources = new HashSet<>();
+        Map<Node, Node> blankNodeMapping = new HashMap<>();
+
+        StreamRDF streamRDF = aticGraph.asStreamRDF(ctx, bufferSize, bufferSize, -1);
+        streamRDF.start();
+
+        ExtendedIterator<Triple> iter = inputGraph.find();
+
+        try {
+            while (iter.hasNext()) {
+                Triple t = iter.next();
+
+                Node subject = t.getSubject();
+                Node predicate = t.getPredicate();
+                Node object = t.getObject();
+
+                // Replace blank subject with a consistently generated URI
+                if (subject.isBlank()) {
+                    subject = blankNodeMapping.computeIfAbsent(
+                            subject,
+                            bn -> NodeFactory.createURI(createURN("blanknode")));
+                }
+
+                // Replace blank object with a consistently generated URI
+                if (object.isBlank()) {
+                    object = blankNodeMapping.computeIfAbsent(
+                            object,
+                            bn -> NodeFactory.createURI(createURN("blanknode")));
+                }
+
+                // Collect subject URI
+                if (subject.isURI()) {
+                    if(exclude == null || !exclude.test(subject)) {
+                        shareResources.add(subject.getURI());
+                    }
+                }
+
+                // Collect object URI
+                if (object.isURI()) {
+                    if(exclude == null || !exclude.test(object)) {
+                        shareResources.add(object.getURI());
+                    }
+                }
+
+                // Add triple with replaced blank nodes
+                streamRDF.triple(Triple.create(subject, predicate, object));
+            }
+        } finally {
+            iter.close();
+            streamRDF.finish();
+        }
+
+        if (permission != null) {
+            // Share collected resources with the specified principals
+            shareResources(shareResources, principalUris, permission, ctx);
+        }
     }
 
 }

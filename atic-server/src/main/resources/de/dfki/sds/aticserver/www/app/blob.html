@@ -1,0 +1,1309 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <meta charset="utf-8">
+
+        <link href="/app/css/bootstrap.min.css" rel="stylesheet" />
+        <link href="/app/css/all.min.css" rel="stylesheet" />
+        <link href="/app/css/loader.css" rel="stylesheet" />
+        <link href="/app/css/link.css" rel="stylesheet" />
+        <link href="/app/css/blob.css" rel="stylesheet" />
+
+        <script src="/app/js/bootstrap.bundle.min.js"></script>
+        <script src="/app/js/vue.global.prod.js"></script>
+        <script src="/app/js/axios.min.js"></script>
+
+        <link rel="shortcut icon" href="/app/favicon.ico">
+        <title>Blob Explorer | Atic</title>
+    </head>
+    <body>
+        <div class="container-fluid mt-3" id="app">
+
+            <!-- Header -->
+            <div class="row align-items-center mb-3">
+                <div class="col">
+                    <h4 class="mb-0"><i class="fa fa-folder-open text-primary"></i> Blob Explorer</h4>
+                </div>
+                <div class="col-auto" v-if="user">
+                    <span class="me-2" :title="user.username">
+                        <i class="fa fa-user"></i> {{ user.firstname }} {{ user.lastname }}
+                    </span>
+                    <button class="btn btn-sm btn-danger" @click="postLogout" title="Logout">
+                        <i class="fa fa-sign-out-alt"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Upload Area -->
+            <div class="card mb-3">
+                <div class="card-header">
+                    <h6 class="mb-0"><i class="fa fa-upload"></i> Upload Files</h6>
+                </div>
+                <div class="card-body">
+                    <div class="row g-2 align-items-center">
+                        <div class="col-auto">
+                            <label class="form-label mb-0">Files:</label>
+                        </div>
+                        <div class="col-auto">
+                            <input type="file" ref="fileInput" multiple @change="onFileSelect" class="form-control form-control-sm" style="max-width: 400px;">
+                        </div>
+                        <div class="col-auto">
+                            <button class="btn btn-sm btn-primary" @click="uploadFiles" :disabled="selectedFiles.length === 0 || uploading">
+                                <span v-if="uploading" class="spinner-border spinner-border-sm me-1"></span>
+                                <i class="fa fa-upload"></i> Upload
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Upload progress bars -->
+                    <div v-if="uploadTasks.length > 0" class="mt-2">
+                        <div class="d-flex align-items-center mb-1">
+                            <span class="fw-semibold me-2" style="font-size: 0.85rem;">Upload Progress:</span>
+                            <button v-if="hasCompletedTasks" class="btn btn-sm btn-outline-secondary ms-auto" @click="clearCompletedTasks" title="Clear all">
+                                <i class="fa fa-times"></i> Clear all
+                            </button>
+                        </div>
+                        <div v-for="(task, idx) in uploadTasks" :key="task.name + idx" class="mb-2">
+                            <div class="d-flex align-items-center">
+                                <button class="btn btn-sm btn-link text-muted p-0 me-2" title="Remove" @click="removeUploadTask(idx)">
+                                    <i class="fa fa-times"></i>
+                                </button>
+                                <span class="me-2" style="width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="task.name">{{ task.name }}</span>
+                                <div class="progress flex-grow-1" style="height: 1.2rem;">
+                                    <div class="progress-bar"
+                                         :class="task.success ? 'bg-success' : (task.error ? 'bg-danger' : 'bg-info progress-bar-striped progress-bar-animated')"
+                                         :style="{ width: task.percent + '%' }">
+                                        {{ task.percent }}%
+                                    </div>
+                                </div>
+                            </div>
+                            <small v-if="task.error" class="text-danger">{{ task.error }}</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tabbed File Explorer -->
+            <ul class="nav nav-tabs" role="tablist">
+                <li class="nav-item" v-for="(tab, idx) in tabs" :key="tab.id">
+                    <a class="nav-link" :class="{ active: activeTabId === tab.id }" href="#" @click.prevent="activeTabId = tab.id">
+                        <i class="fa fa-folder" :title="tab.path"></i> {{ tab.name }}
+                        <span v-if="tabs.length > 1" class="ms-1" style="cursor:pointer" @click.stop="closeTab(idx)" title="Close tab">&times;</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link" href="#" @click.prevent="addTab" title="New tab">
+                        <i class="fa fa-plus"></i>
+                    </a>
+                </li>
+            </ul>
+
+            <div class="tab-content card card-resize mb-3" style="min-height: 400px;">
+                <div class="card-body p-0 d-flex flex-column" v-for="tab in tabs" v-show="tab.id === activeTabId" :key="tab.id">
+                    <!-- Toolbar -->
+                    <div class="d-flex align-items-center p-2 border-bottom bg-light">
+                        <!-- Home button -->
+                        <button class="btn btn-sm btn-outline-secondary me-2" @click="navigateTo(tab, '/')" title="Home">
+                            <i class="fa fa-home"></i>
+                        </button>
+                        <!-- Back button (..) -->
+                        <button v-if="tab.path !== '/'" class="btn btn-sm btn-outline-secondary me-2" @click="navigateBack(tab)" title="Go up" style="white-space: nowrap">
+                            <i class="fa fa-level-up-alt"></i> ..
+                        </button>
+                        <!-- Path input for direct navigation -->
+                        <div class="input-group input-group-sm me-2" style="min-width: 220px;">
+                            <input type="text" v-model="tab.pathInput" class="form-control form-control-sm"
+                                   placeholder="Type path and press Enter, e.g. /a/b/c"
+                                   @keyup.enter="navigateToPath(tab)">
+                            <button class="btn btn-outline-secondary" @click="navigateToPath(tab)" title="Navigate">
+                                <i class="fa fa-arrow-right"></i>
+                            </button>
+                        </div>
+                        <!-- Selection controls -->
+                        <div class="ms-auto d-flex align-items-center gap-2">
+                            <button v-if="getSelectedCount(tab) > 0" class="btn btn-sm btn-outline-danger" @click="deleteSelectedFiles(tab)" style="white-space: nowrap;">
+                                <i class="fa fa-trash"></i> Delete selected ({{ getSelectedCount(tab) }})
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <!-- Loading -->
+                    <div v-if="tab && tab.loading" class="text-center py-5">
+                        <div class="spinner-border text-primary" role="status"></div>
+                        <p class="mt-2 text-muted">Loading...</p>
+                    </div>
+
+                    <!-- File list -->
+                    <div v-else class="table-responsive flex-grow-1" style="overflow-y: auto;">
+                        <table class="table table-hover mb-0 blob-table" style="font-size: 0.9rem;">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th style="width: 36px;">
+                                        <input type="checkbox"
+                                               class="form-check-input"
+                                               :checked="selectAllIsChecked(tab)"
+                                               :indeterminate.prop="selectAllIsIndeterminate(tab)"
+                                               @change="toggleSelectAll(tab, $event.target.checked)"
+                                               @click.stop
+                                               title="Select/deselect all files">
+                                    </th>
+                                    <th style="width: 40px;"></th>
+                                    <th> <!-- style="cursor:pointer" @click="sortTab(tab, 'name')" -->
+                                        Name <!-- i v-if="tab.sortBy === 'name'" :class="tab.sortDir === 'asc' ? 'fa fa-sort-up' : 'fa fa-sort-down'"></i -->
+                                    </th>
+                                    <th>Type</th> <!-- style="cursor:pointer" @click="sortTab(tab, 'type')" -->
+                                    <th style="width: 120px;">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="item in sortedEntries(tab)" :key="item.path"
+                                    :class="{ 'folder-entry': item.isFolder, 'table-warning': item._selected }"
+                                    @click="handleClick(tab, item)"
+                                    :draggable="!item.isFolder"
+                                    @dragstart="onFileDragStart($event, item)">
+                                    <td>
+                                        <input v-if="!item.isFolder" type="checkbox"
+                                               class="form-check-input"
+                                               :checked="item._selected || false"
+                                               @change="toggleSelect(tab, item, $event.target.checked)"
+                                               @click.stop>
+                                    </td>
+                                    <td class="file-icon">
+                                        <i v-if="item.isFolder" class="fa fa-folder text-warning fs-5"></i>
+                                        <i v-else-if="isImage(item)" class="fa fa-file-image text-info fs-5"></i>
+                                        <i v-else class="fa fa-file text-muted fs-5"></i>
+                                    </td>
+                                    <td>{{ item.name || item.filename }}</td>
+                                    <td>
+                                        <span v-if="item.isFolder">Folder</span>
+                                        <span v-else>{{ item.mimeType || 'Unknown' }}</span>
+                                    </td>
+                                    <td>
+                                        <div class="btn-group btn-group-sm" v-if="!item.isFolder">
+                                            <button class="btn btn-outline-secondary" @click.stop="copyFileUri(item)" title="Copy URI">
+                                                <i class="fa fa-link"></i>
+                                            </button>
+                                            <button class="btn btn-outline-secondary" @click.stop="copyFile(item)" title="Copy to clipboard">
+                                                <i class="fa fa-copy"></i>
+                                            </button>
+                                            <button class="btn btn-outline-secondary" @click.stop="startRename(tab, item)" title="Rename">
+                                                <i class="fa fa-edit"></i>
+                                            </button>
+                                            <button class="btn btn-outline-danger" @click.stop="deleteFiles([item.path])" title="Delete">
+                                                <i class="fa fa-trash"></i>
+                                            </button>
+                                        </div>
+                                        <div class="btn-group btn-group-sm" v-else>
+                                            <button class="btn btn-outline-secondary" @click.stop="navigateTo(tab, item.path)" title="Open">
+                                                <i class="fa fa-folder-open"></i>
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                                <tr v-if="tab.entries.length === 0">
+                                    <td colspan="5" class="text-center text-muted py-4">This folder is empty.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Blob Attachment -->
+            <div class="card mb-5 spo-card">
+                <div class="card-header d-flex align-items-center">
+                    <i class="fa fa-paperclip me-2"></i>
+                    <strong>Blob Attachment</strong>
+                    <small v-if="spoLoading" class="ms-2 text-muted">
+                        <span class="spinner-border spinner-border-sm" role="status"></span>
+                    </small>
+                    <span class="badge bg-primary ms-2">{{ spoTriples.length }}</span>
+                    <div class="ms-auto">
+                        <button class="btn btn-sm btn-outline-primary me-1" @click="addSpoRow" title="Add property row">
+                            <i class="fa fa-plus"></i> Add Property
+                        </button>
+                        <button class="btn btn-sm btn-outline-secondary" @click="clearSpoRows" title="Clear all rows">
+                            <i class="fa fa-eraser"></i> Clear
+                        </button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <!-- Subject URI -->
+                    <div class="mb-3">
+                        <label class="form-label fw-bold" style="font-size: 0.85rem;">Subject URI</label>
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text"><i class="fa fa-id-card"></i></span>
+                            <input type="text" class="form-control" v-model="spoSubject"
+                                   placeholder="http://example.org/resource" spellcheck="false"
+                                   @blur="queryObjects()">
+                        </div>
+                    </div>
+
+                    <!-- Property rows -->
+                    <div class="table-responsive">
+                        <table class="table table-sm table-borderless mb-0 align-middle">
+                            <thead>
+                                <tr style="font-size: 0.8rem;">
+                                    <th style="width: 60px;" class="text-muted">#</th>
+                                    <th style="min-width: 180px;">Property URI</th>
+                                    <th class="spo-object-cell">Object URI / Blob</th>
+                                    <th style="width: 40px;"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="(row, idx) in spoTriples" :key="idx" class="spo-row">
+                                    <td class="text-muted small">{{ idx + 1 }}</td>
+                                    <td>
+                                        <div class="input-group input-group-sm">
+                                            <span class="input-group-text" style="width: 30px; font-size: 0.8rem;">
+                                                <i class="fa fa-arrows-h"></i>
+                                            </span>
+                                            <input type="text" class="form-control" v-model="row.property"
+                                                   placeholder="http://example.org/prop" spellcheck="false"
+                                                   list="rdf-property-uri-suggestions"
+                                                   @input="onSpoInput"
+                                                   @blur="queryForObject(idx)">
+                                        </div>
+                                    </td>
+                                    <td class="spo-object-cell">
+                                        <!-- Object URI input / drop zone / preview -->
+                                        <div class="spo-drop-zone"
+                                             :class="{ 'has-value': row.object, 'is-focused': idx === spoFocusedIdx }"
+                                             @dragover.prevent="onSpoDragOver($event, idx)"
+                                             @dragleave.prevent="onSpoDragLeave($event, idx)"
+                                             @drop.prevent="onSpoDrop($event, idx)">
+
+                                            <div v-if="row.object">
+                                                <!-- Image preview for blob URIs -->
+                                                <div v-if="isBlobUriImage(row)" class="d-flex align-items-center gap-1">
+                                                    <a :href="'/blob/serve/' + row.object"
+                                                       target="_blank"
+                                                       rel="noopener"
+                                                       :title="row.object">
+                                                        <img :src="'/blob/serve/' + row.object"
+                                                             class="spo-preview-img"
+                                                             :title="row.object">
+                                                    </a>
+                                                    <button class="btn btn-sm btn-outline-secondary py-0 px-1"
+                                                            style="font-size: 0.65rem;"
+                                                            @click="clearRowObject(idx)"
+                                                            title="Remove object">
+                                                        <i class="fa fa-times"></i>
+                                                    </button>
+                                                </div>
+                                                <!-- Non-image URIs -->
+                                                <div v-else class="d-flex align-items-center gap-1">
+                                                    <a :href="'/blob/serve/' + row.object"
+                                                       target="_blank"
+                                                       rel="noopener"
+                                                       :title="row.object"
+                                                       class="btn btn-sm btn-outline-secondary py-0 px-1">
+                                                        <i class="fa fa-external-link-alt"></i> Open
+                                                    </a>
+                                                    <button class="btn btn-sm btn-outline-secondary py-0 px-1"
+                                                            style="font-size: 0.65rem;"
+                                                            @click="clearRowObject(idx)"
+                                                            title="Remove object">
+                                                        <i class="fa fa-times"></i>
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <!-- No value: show input or placeholder -->
+                                            <div v-else class="d-flex flex-column align-items-center gap-1 w-100">
+                                                <input type="text" class="form-control form-control-sm text-center"
+                                                       v-model="row.object"
+                                                       placeholder="Paste URI or drag here"
+                                                       spellcheck="false"
+                                                       @focus="spoFocusedIdx = idx"
+                                                       @blur="spoFocusedIdx = null"
+                                                       @input="onSpoInput"
+                                                       @paste="onSpoPaste($event, idx)"
+                                                       @blur="onObjectBlur(idx)">
+                                                <div class="d-flex gap-2 mt-1">
+                                                    <span class="spo-preview-placeholder">
+                                                        <i class="fa fa-paste"></i> Paste &nbsp;|&nbsp;
+                                                        <i class="fa fa-hand-paper-o"></i> Drag
+                                                    </span>
+                                                    <button class="btn btn-sm btn-outline-primary py-0 px-1"
+                                                            style="font-size: 0.7rem;"
+                                                            @click.stop="triggerSpoFileInput(idx)"
+                                                            title="Browse file">
+                                                        <i class="fa fa-folder-open"></i>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <button class="btn btn-sm btn-outline-danger py-0 px-1"
+                                                @click="removeSpoRow(idx)" title="Remove entire row">
+                                            <i class="fa fa-trash"></i>
+                                        </button>
+                                    </td>
+                                </tr>
+                                <tr v-if="spoTriples.length === 0">
+                                    <td colspan="4" class="text-center text-muted py-3" style="font-size: 0.85rem;">
+                                        No property rows. Click <strong>Add Property</strong> to start building triples.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Context Menu (for paste operations) -->
+            <div v-if="showContextMenu" class="dropdown-menu show context-menu p-1"
+                 :style="{ top: contextMenuY + 'px', left: contextMenuX + 'px' }"
+                 @click.self="showContextMenu = false">
+                <button class="dropdown-item" @click="pasteHere" v-if="clipboardPath">
+                    <i class="fa fa-paste"></i> Paste here
+                </button>
+                <button class="dropdown-item" @click="moveToFolder" v-if="contextMenuPath && clipboardPath">
+                    <i class="fa fa-arrows-alt"></i> Move here
+                </button>
+            </div>
+
+            <!-- Rename Modal -->
+            <div class="modal fade" id="renameModal" tabindex="-1" ref="renameModal">
+                <div class="modal-dialog">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h5 class="modal-title">Rename File</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        </div>
+                        <div class="modal-body">
+                            <label class="form-label">New name:</label>
+                            <input type="text" class="form-control" v-model="renameNewName" ref="renameInput">
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                            <button type="button" class="btn btn-primary" @click="confirmRename">Rename</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Error Modal -->
+            <div class="modal fade" id="errorModal" tabindex="-1" ref="errorModal">
+                <div class="modal-dialog">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h5 class="modal-title text-danger"><i class="fa fa-exclamation-circle"></i> Error</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        </div>
+                        <div class="modal-body">
+                            <p>{{ errorMsg }}</p>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <datalist id="rdf-property-uri-suggestions">
+            <!-- RDF / RDFS -->
+            <option value="http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+                    label="rdf:type"></option>
+            <option value="http://www.w3.org/2000/01/rdf-schema#label"
+                    label="rdfs:label"></option>
+            <option value="http://www.w3.org/2000/01/rdf-schema#comment"
+                    label="rdfs:comment"></option>
+            <option value="http://www.w3.org/2000/01/rdf-schema#seeAlso"
+                    label="rdfs:seeAlso"></option>
+            <option value="http://www.w3.org/2000/01/rdf-schema#isDefinedBy"
+                    label="rdfs:isDefinedBy"></option>
+            <option value="http://www.w3.org/2000/01/rdf-schema#subClassOf"
+                    label="rdfs:subClassOf"></option>
+            <option value="http://www.w3.org/2000/01/rdf-schema#subPropertyOf"
+                    label="rdfs:subPropertyOf"></option>
+
+            <!-- SKOS -->
+            <option value="http://www.w3.org/2004/02/skos/core#prefLabel"
+                    label="skos:prefLabel"></option>
+            <option value="http://www.w3.org/2004/02/skos/core#altLabel"
+                    label="skos:altLabel"></option>
+            <option value="http://www.w3.org/2004/02/skos/core#hiddenLabel"
+                    label="skos:hiddenLabel"></option>
+            <option value="http://www.w3.org/2004/02/skos/core#definition"
+                    label="skos:definition"></option>
+            <option value="http://www.w3.org/2004/02/skos/core#note"
+                    label="skos:note"></option>
+            <option value="http://www.w3.org/2004/02/skos/core#broader"
+                    label="skos:broader"></option>
+            <option value="http://www.w3.org/2004/02/skos/core#narrower"
+                    label="skos:narrower"></option>
+            <option value="http://www.w3.org/2004/02/skos/core#related"
+                    label="skos:related"></option>
+            <option value="http://www.w3.org/2004/02/skos/core#exactMatch"
+                    label="skos:exactMatch"></option>
+
+            <!-- Schema.org -->
+            <option value="https://schema.org/name"
+                    label="schema:name"></option>
+            <option value="https://schema.org/description"
+                    label="schema:description"></option>
+            <option value="https://schema.org/image"
+                    label="schema:image"></option>
+            <option value="https://schema.org/identifier"
+                    label="schema:identifier"></option>
+            <option value="https://schema.org/url"
+                    label="schema:url"></option>
+            <option value="https://schema.org/additionalType"
+                    label="schema:additionalType"></option>
+            <option value="https://schema.org/alternateName"
+                    label="schema:alternateName"></option>
+            <option value="https://schema.org/keywords"
+                    label="schema:keywords"></option>
+            <option value="https://schema.org/sameAs"
+                    label="schema:sameAs"></option>
+
+            <!-- FOAF -->
+            <option value="http://xmlns.com/foaf/0.1/name"
+                    label="foaf:name"></option>
+            <option value="http://xmlns.com/foaf/0.1/depiction"
+                    label="foaf:depiction"></option>
+            <option value="http://xmlns.com/foaf/0.1/primaryTopic"
+                    label="foaf:primaryTopic"></option>
+            <option value="http://xmlns.com/foaf/0.1/homepage"
+                    label="foaf:homepage"></option>
+
+            <!-- Dublin Core Terms -->
+            <option value="http://purl.org/dc/terms/title"
+                    label="dcterms:title"></option>
+            <option value="http://purl.org/dc/terms/description"
+                    label="dcterms:description"></option>
+            <option value="http://purl.org/dc/terms/subject"
+                    label="dcterms:subject"></option>
+            <option value="http://purl.org/dc/terms/creator"
+                    label="dcterms:creator"></option>
+            <option value="http://purl.org/dc/terms/created"
+                    label="dcterms:created"></option>
+            <option value="http://purl.org/dc/terms/modified"
+                    label="dcterms:modified"></option>
+
+            <!-- PIMO -->
+            <option value="pimo:core#prefLabel"
+                    label="pimo:core#prefLabel"></option>
+            <option value="pimo:core#hiddenLabel"
+                    label="pimo:core#hiddenLabel"></option>
+            <option value="pimo:thing#plainTextContent"
+                    label="pimo:thing#plainTextContent"></option>
+            <option value="pimo:thing#wikiText"
+                    label="pimo:thing#wikiText"></option>
+            <option value="pimo:thing#hasImage"
+                    label="pimo:thing#hasImage"></option>
+        </datalist>
+
+        <div class="row">
+            <div style="background: white; font-size: 12px;" class="fixed-bottom">
+                &nbsp;
+                &copy; 2026 <a href="https://www.dfki.de/" target="_blank"><img src="/app/img/dfki_Logo_digital_black.png" style="height: 12px;"></a>
+            </div>
+        </div>
+
+        <script>
+const {createApp} = Vue;
+createApp({
+    data() {
+        return {
+            user: null,
+            error: null,
+            errorMsg: '',
+            // Upload state
+            selectedFiles: [],
+            uploadTasks: [],
+            // Tabs
+            tabCounter: 0,
+            tabs: [],
+            activeTabId: null,
+            // Clipboard
+            clipboardPath: null,
+            clipboardOp: null, // 'copy' or 'move'
+
+            // Rename
+            renameTab: null,
+            renameItem: null,
+            renameNewName: '',
+            // Context menu
+            showContextMenu: false,
+            contextMenuX: 0,
+            contextMenuY: 0,
+            contextMenuPath: null,
+
+            // Blob Attachment
+            spoSubject: '',
+            spoTriples: [],
+            spoFocusedIdx: null,
+            spoLoading: false,
+        };
+    },
+    created() {
+        axios.interceptors.response.use(
+                response => response,
+                error => {
+                    if (error.response && error.response.status === 401) {
+                        window.location.href = '/app/unauthorized.html';
+                    }
+                    return Promise.reject(error);
+                }
+        );
+        this.getAuthMe();
+    },
+    mounted() {
+        this.loadAttachmentFromStorage();
+        this.$nextTick(() => {
+            this.addTab();
+            this.queryObjects();
+        });
+        window.addEventListener('beforeunload', () => {
+            this.saveAttachmentToStorage();
+        });
+    },
+    computed: {
+        uploading() {
+            return this.uploadTasks.some(t => !t.done);
+        },
+        hasCompletedTasks() {
+            return this.uploadTasks.some(t => t.done);
+        }
+    },
+    methods: {
+        // ── Auth ──
+        getAuthMe() {
+            axios.get('/auth/me')
+                    .then(response => {
+                        this.user = response.data;
+                    })
+                    .catch(() => {
+                        window.location.href = '/app/unauthorized.html';
+                    });
+        },
+        postLogout() {
+            axios.post('/auth/logout')
+                    .then(response => {
+                        window.location.href = response.data.redirect;
+                    });
+        },
+        // ── Browser Storage Persistence ──
+        saveAttachmentToStorage() {
+            localStorage.setItem(
+                "atic-blob-client-state",
+                JSON.stringify({
+                    spoSubject: this.spoSubject,
+                    spoTriples: this.spoTriples.map(t => ({
+                        property: t.property
+                    }))
+                })
+            );
+        },
+
+        loadAttachmentFromStorage() {
+            const raw = localStorage.getItem("atic-blob-client-state");
+            if (!raw) return;
+
+            try {
+                const state = JSON.parse(raw);
+
+                this.spoSubject = state.spoSubject || '';
+                if (state.spoTriples && state.spoTriples.length > 0) {
+                    this.spoTriples = state.spoTriples.map(t => ({
+                        property: t.property || '',
+                        object: null,
+                        objectMimeType: null,
+                        _uploading: false
+                    }));
+                }
+            } catch (e) {
+                console.warn('Failed to load blob attachment state from localStorage:', e);
+            }
+        },
+
+        // ── SPARQL Object Query ──
+        queryObjects() {
+            const subject = this.spoSubject.trim();
+            if (!subject) return;
+
+            this.spoTriples.forEach((row, idx) => {
+                this.queryForObject(idx);
+            });
+        },
+
+        queryForObject(idx) {
+            const row = this.spoTriples[idx];
+            const subject = this.spoSubject.trim();
+            const property = (row.property || '').trim();
+
+            if (!subject || !property) return;
+
+            this.spoLoading = true;
+
+            const query = `SELECT ?object ?mimeType WHERE {
+  <${subject}> <${property}> ?object .
+  OPTIONAL {
+    GRAPH <urn:atic:blob> {
+      ?object <urn:atic:ontology:mimeType> ?mimeType .
+    }
+  }
+}`;
+
+            axios.get('/sparql', {
+                params: { query: query },
+                headers: { 'Accept': 'application/sparql-results+json' }
+            })
+                .then(response => {
+                    if (response.data && response.data.results && response.data.results.bindings) {
+                        const binding = response.data.results.bindings[0];
+                        if (binding && binding.object) {
+                            this.spoTriples[idx].object = binding.object.value;
+                            // Store mimeType from metadata if available
+                            if (binding.mimeType) {
+                                this.spoTriples[idx].objectMimeType = binding.mimeType.value;
+                            }
+                        } else {
+                            this.spoTriples[idx].object = null;
+                        }
+                        this.onSpoInput();
+                    } else {
+                        this.spoTriples[idx].object = null;
+                    }
+                })
+                .catch(err => {
+                    console.warn('SPARQL query failed:', err.message);
+                    this.spoTriples[idx].object = null;
+                })
+                .finally(() => {
+                    this.spoLoading = false;
+                });
+        },
+
+        // ── Tabs ──
+        addTab() {
+            const id = ++this.tabCounter;
+            const tab = {
+                id,
+                path: '/',
+                name: 'Root',
+                segments: [],
+                entries: [],
+                loading: false,
+                sortBy: 'name',
+                sortDir: 'asc',
+                pathInput: '',
+                selection: {},
+            };
+            this.activeTabId = id;
+            this.loadTab(tab).then(_ => {
+                this.tabs.push(tab);
+            });
+        },
+        // ── Navigation ──
+        navigateTo(tab, newPath) {
+            tab.path = newPath === '/' ? '/' : (newPath.endsWith('/') ? newPath : newPath + '/');
+            tab.segments = tab.path === '/' ? [] : tab.path.split('/').filter(Boolean);
+            tab.pathInput = tab.path;
+            if (tab.path === '/') {
+                tab.name = 'Root';
+            } else {
+                tab.name = tab.segments[tab.segments.length - 1];
+            }
+            this.loadTab(tab);
+        },
+        closeTab(idx) {
+            const tab = this.tabs[idx];
+            this.tabs.splice(idx, 1);
+            if (this.activeTabId === tab.id && this.tabs.length > 0) {
+                this.activeTabId = this.tabs[0].id;
+            }
+        },
+        // ── Folder Loading ──
+        loadTab(tab) {
+            tab.loading = true;
+            return axios.get('/blob', {
+                params: {path: tab.path}
+            })
+                .then(response => {
+                    tab.entries = response.data.blobs || [];
+                })
+                .catch(err => {
+                    tab.entries = [];
+                })
+                .finally(() => {
+                    tab.loading = false;
+                });
+        },
+
+        sortTab(tab, sortBy) {
+            if (tab.sortBy === sortBy) {
+                tab.sortDir = tab.sortDir === 'asc' ? 'desc' : 'asc';
+            } else {
+                tab.sortBy = sortBy;
+                tab.sortDir = 'asc';
+            }
+        },
+        sortedEntries(tab) {
+            const entries = [...tab.entries];
+            const cmp = (a, b) => {
+                const na = a.name || a.filename || a.path || '';
+                const nb = b.name || b.filename || b.path || '';
+                const c = na.localeCompare(nb);
+                return tab.sortDir === 'asc' ? c : -c;
+            };
+            // Folders always first
+            entries.sort((a, b) => {
+                if (a.isFolder && !b.isFolder)
+                    return -1;
+                if (!a.isFolder && b.isFolder)
+                    return 1;
+                return cmp(a, b);
+            });
+            return entries;
+        },
+        navigateBack(tab) {
+            const segments = tab.path.split('/').filter(Boolean);
+            segments.pop();
+            const newPath = segments.length > 0 ? '/' + segments.join('/') + '/' : '/';
+            this.navigateTo(tab, newPath);
+        },
+        navigateToSegment(tab, segIndex) {
+            const segments = tab.path.split('/').filter(Boolean);
+            const newPath = segments.slice(0, segIndex + 1).join('/') + '/';
+            this.navigateTo(tab, newPath);
+        },
+        handleClick(tab, item) {
+            if (item.isFolder) {
+                this.navigateTo(tab, item.path);
+            } else {
+                // Open file content in a new tab via URI
+                if (item.blobUri) {
+                    window.open('/blob/serve/' + item.blobUri, '_blank');
+                }
+            }
+        },
+        // ── File Selection ──
+        onFileDragStart(event, item) {
+            if (item.isFolder || !item.blobUri) {
+                event.preventDefault();
+                return;
+            }
+            event.dataTransfer.setData('application/x-atic-blob-uri', item.blobUri);
+            event.dataTransfer.setData('text/plain', item.blobUri);
+            event.dataTransfer.effectAllowed = 'copy';
+        },
+        toggleSelect(tab, item, checked) {
+            item._selected = checked;
+        },
+        toggleSelectAll(tab, checked) {
+            const files = tab.entries.filter(e => !e.isFolder);
+            files.forEach(item => { item._selected = checked; });
+        },
+        selectAllIsChecked(tab) {
+            const files = tab.entries.filter(e => !e.isFolder);
+            return files.length > 0 && files.every(e => e._selected);
+        },
+        selectAllIsIndeterminate(tab) {
+            const files = tab.entries.filter(e => !e.isFolder);
+            const selected = files.filter(e => e._selected).length;
+            return selected > 0 && selected < files.length;
+        },
+        getSelectedCount(tab) {
+            return tab.entries.filter(e => !e.isFolder && e._selected).length;
+        },
+        deleteSelectedFiles(tab) {
+            const selectedPaths = tab.entries
+                .filter(e => !e.isFolder && e._selected)
+                .map(e => e.path);
+            if (selectedPaths.length === 0) return;
+            if (!confirm('Delete ' + selectedPaths.length + ' selected file(s)?'))
+                return;
+            axios.delete('/blob', {data: {paths: selectedPaths}})
+                .then(response => {
+                    if (response.data.success) {
+                        this.showToast(response.data.deleted + ' file(s) deleted');
+                        this.loadTab(tab);
+                    } else {
+                        this.showError(response.data.error);
+                    }
+                })
+                .catch(err => this.showError(err.message));
+        },
+        navigateToPath(tab) {
+            const raw = (tab.pathInput || '').trim();
+            if (!raw)
+                return;
+            // Normalize to absolute path
+            let path = raw.startsWith('/') ? raw : '/' + raw;
+            // Collapse slashes, remove trailing slash (except root)
+            while (path.includes('//'))
+                path = path.replace('//', '/');
+            if (path.length > 1 && path.endsWith('/'))
+                path = path.slice(0, -1);
+            this.navigateTo(tab, path);
+        },
+        // ── Upload ──
+        onFileSelect(e) {
+            this.selectedFiles = Array.from(e.target.files);
+        },
+        async uploadFiles() {
+            if (this.selectedFiles.length === 0)
+                return;
+            const activeTab = this.tabs.find(t => t.id === this.activeTabId);
+            const folderPath = activeTab ? activeTab.path : '/';
+            const uploadTarget = folderPath === '/' ? '' : folderPath;
+            this.selectedFiles.forEach(file => {
+                this.uploadTasks.push({
+                    name: file.name,
+                    percent: 0,
+                    done: false,
+                    success: false,
+                    error: null,
+                });
+            });
+            const formData = new FormData();
+            this.selectedFiles.forEach(file => {
+                formData.append('file', file, file.name);
+            });
+            if (uploadTarget) {
+                formData.append('path', uploadTarget);
+            }
+
+            try {
+                const response = await axios.post('/blob', formData, {
+                    headers: {'Content-Type': 'multipart/form-data'},
+                    onUploadProgress: (e) => {
+                        // This is for the overall request progress
+                        const idx = this.selectedFiles.findIndex(f => f.name === this.uploadTasks[0]?.name);
+                        // Simplified: we just mark overall
+                    }
+                });
+                if (response.data.success) {
+                    this.uploadTasks.forEach(task => {
+                        task.percent = 100;
+                        task.done = true;
+                        task.success = true;
+                    });
+                    // Refresh current folder
+                    if (activeTab)
+                        this.loadTab(activeTab);
+                }
+            } catch (err) {
+                this.uploadTasks.forEach(task => {
+                    task.done = true;
+                    task.error = err.response?.data?.error || err.message;
+                });
+            } finally {
+                // Clear selected files and file input
+                this.selectedFiles = [];
+                if (this.$refs.fileInput) {
+                    this.$refs.fileInput.value = '';
+                }
+            }
+        },
+        removeUploadTask(idx) {
+            this.uploadTasks.splice(idx, 1);
+        },
+        clearCompletedTasks() {
+            this.uploadTasks = this.uploadTasks.filter(t => !t.done);
+        },
+        // ── Copy ──
+        copyFileUri(item) {
+            const uri = item.blobUri;
+            if (!uri) {
+                this.showError('No URI available for this file');
+                return;
+            }
+            navigator.clipboard.writeText(uri).then(() => {
+                this.showToast('URI copied: ' + uri);
+            }).catch(() => {
+                this.showError('Failed to copy URI');
+            });
+        },
+        // ── Copy to server ──
+        copyFile(item) {
+            const filepath = item.path || item.filename;
+            if (!filepath)
+                return;
+            axios.post('/blob/copy', {path: filepath})
+                    .then(response => {
+                        if (response.data.success) {
+                            this.clipboardPath = response.data.clipboard;
+                            this.clipboardOp = 'copy';
+                            this.showToast('File copied: ' + response.data.clipboard);
+                        } else {
+                            this.showError(response.data.error);
+                        }
+                    })
+                    .catch(err => this.showError(err.message));
+        },
+        // ── Paste ──
+        pasteHere() {
+            const activeTab = this.tabs.find(t => t.id === this.activeTabId);
+            if (!activeTab || !this.clipboardPath)
+                return;
+            axios.post('/blob/paste', {destFolder: activeTab.path})
+                    .then(response => {
+                        if (response.data.success) {
+                            this.showToast('Pasted: ' + response.data.target);
+                            this.loadTab(activeTab);
+                        } else {
+                            this.showError(response.data.error);
+                        }
+                    })
+                    .catch(err => this.showError(err.message))
+                    .finally(() => {
+                        this.showContextMenu = false;
+                    });
+        },
+        // ── Move ──
+        moveToFolder() {
+            const activeTab = this.tabs.find(t => t.id === this.activeTabId);
+            if (!activeTab || !this.contextMenuPath)
+                return;
+            axios.post('/blob/move', {
+                sourcePath: this.contextMenuPath,
+                destFolder: activeTab.path,
+            })
+                    .then(response => {
+                        if (response.data.success) {
+                            this.showToast('Moved to: ' + response.data.targetPath);
+                            // Refresh the active tab
+                            if (activeTab)
+                                this.loadTab(activeTab);
+                            // If source is in a different tab, refresh that too
+                            this.tabs.forEach(t => {
+                                if (t.path !== activeTab.path)
+                                    this.loadTab(t);
+                            });
+                        } else {
+                            this.showError(response.data.error);
+                        }
+                    })
+                    .catch(err => this.showError(err.message))
+                    .finally(() => {
+                        this.showContextMenu = false;
+                    });
+        },
+        // ── Rename ──
+        startRename(tab, item) {
+            this.renameTab = tab;
+            this.renameItem = item;
+            const filepath = item.path || item.filename;
+            this.renameNewName = filepath;
+            const modal = new bootstrap.Modal(this.$refs.renameModal);
+            modal.show();
+            this.$nextTick(() => {
+                if (this.$refs.renameInput) {
+                    this.$refs.renameInput.focus();
+                }
+            });
+        },
+        confirmRename() {
+            if (!this.renameItem || !this.renameNewName.trim())
+                return;
+            const sourcePath = this.renameItem.path || this.renameItem.filename;
+            const targetPath = this.renameNewName.trim();
+            axios.put('/blob/rename', {sourcePath, targetPath})
+                    .then(response => {
+                        if (response.data.success) {
+                            const modal = bootstrap.Modal.getInstance(this.$refs.renameModal);
+                            modal.hide();
+                            this.showToast('Renamed successfully');
+                            this.tabs.forEach(t => this.loadTab(t));
+                        } else {
+                            this.showError(response.data.error);
+                        }
+                    })
+                    .catch(err => this.showError(err.message));
+        },
+        // ── Delete ──
+        deleteFiles(paths) {
+            const selected = Array.isArray(paths) ? paths : [paths];
+            if (!confirm('Delete ' + selected.length + ' file(s)?'))
+                return;
+            axios.delete('/blob', {data: {paths: selected}})
+                    .then(response => {
+                        if (response.data.success) {
+                            this.showToast(response.data.deleted + ' file(s) deleted');
+                            this.tabs.forEach(t => this.loadTab(t));
+                        } else {
+                            this.showError(response.data.error);
+                        }
+                    })
+                    .catch(err => this.showError(err.message));
+        },
+        // ── Blob Attachment ──
+        addSpoRow() {
+            this.spoTriples.push({
+                property: '',
+                object: null,
+                objectMimeType: null,
+                _uploading: false,
+            });
+            this.onSpoInput();
+        },
+        removeSpoRow(idx) {
+            this.spoTriples.splice(idx, 1);
+            this.onSpoInput();
+        },
+        clearRowObject(idx) {
+            const row = this.spoTriples[idx];
+            const subject = this.spoSubject.trim();
+            const property = (row.property || '').trim();
+            const object = (row.object || '').trim();
+            if (subject && property && object) {
+                this.sendDeletePatch(subject, property, object);
+            }
+            this.spoTriples[idx].object = null;
+            this.onSpoInput();
+        },
+        clearSpoRows() {
+            if (this.spoTriples.length === 0)
+                return;
+            if (!confirm('Clear all ' + this.spoTriples.length + ' property row(s)?'))
+                return;
+            this.spoTriples = [];
+            this.onSpoInput();
+        },
+        onSpoInput() {
+            this.saveAttachmentToStorage();
+        },
+        isBlobUriImage(row) {
+            const uri = row.object;
+            if (!uri) return false;
+            if (!uri.startsWith('urn:atic:blob:')) return false;
+            // Prefer mimeType from the row (SPARQL query or upload)
+            if (row.objectMimeType) {
+                return row.objectMimeType.toLowerCase().startsWith('image/');
+            }
+            // Fallback: look up mimeType from the active tab's entries
+            const activeTab = this.tabs.find(t => t.id === this.activeTabId);
+            if (!activeTab) return false;
+            const entry = activeTab.entries.find(e => e.blobUri === uri);
+            if (!entry) return false;
+            const mime = (entry.mimeType || '').toLowerCase();
+            return mime.startsWith('image/');
+        },
+        /**
+         * If the given URI is a blob URI, query SPARQL for its mimeType from metadata.
+         */
+        setObjectMimeTypeIfNeeded(idx, uri) {
+            if (!uri || !uri.startsWith('urn:atic:blob:')) return;
+            // Already known
+            if (this.spoTriples[idx]?.objectMimeType) return;
+            const query = `SELECT ?mimeType WHERE {
+  GRAPH <urn:atic:blob> {
+    <${uri}> <urn:atic:ontology:mimeType> ?mimeType .
+  }
+}`;
+
+            axios.get('/sparql', {
+                params: { query: query },
+                headers: { 'Accept': 'application/sparql-results+json' }
+            })
+                .then(response => {
+                    if (response.data?.results?.bindings?.[0]?.mimeType) {
+                        this.spoTriples[idx].objectMimeType = response.data.results.bindings[0].mimeType.value;
+                    }
+                })
+                .catch(err => {
+                    console.warn('Failed to resolve mimeType for', uri, err.message);
+                });
+        },
+        onObjectBlur(idx) {
+            const row = this.spoTriples[idx];
+            if (row?.object) {
+                this.setObjectMimeTypeIfNeeded(idx, row.object);
+            }
+        },
+        triggerSpoFileInput(idx) {
+            // We need to trigger a file input for this specific row
+            // Store the target index and trigger the next available hidden input
+            this._spoTargetIdx = idx;
+            const inputs = document.querySelectorAll('input[type="file"]');
+            for (const input of inputs) {
+                if (input.style.display === 'none') {
+                    input.dataset.targetIdx = idx;
+                    input.click();
+                    return;
+                }
+            }
+        },
+        onSpoFileUpload(event, idx) {
+            const file = event.target.files[0];
+            if (!file) return;
+            this.uploadSpoFileToBlob(file, idx);
+            // Reset file input
+            event.target.value = '';
+        },
+        async uploadSpoFileToBlob(file, idx) {
+            this.spoTriples[idx]._uploading = true;
+            const ext = file.name.includes('.') ? file.name.substring(file.name.lastIndexOf('.')) : '';
+            const now = new Date();
+            const yyyy = now.getFullYear();
+            const mm = String(now.getMonth() + 1).padStart(2, '0');
+            const dd = String(now.getDate()).padStart(2, '0');
+            const hh = String(now.getHours()).padStart(2, '0');
+            const mi = String(now.getMinutes()).padStart(2, '0');
+            const ss = String(now.getSeconds()).padStart(2, '0');
+            const ms = String(now.getMilliseconds()).padStart(3, '0');
+            const logicalPath = `/${yyyy}-${mm}-${dd}/${hh}:${mi}:${ss}.${ms}${ext}`;
+
+            const formData = new FormData();
+            formData.append('file', file, logicalPath);
+            formData.append('path', logicalPath);
+            formData.append('fullPath', 'true');
+
+            try {
+                const response = await axios.post('/blob', formData, {
+                    headers: {'Content-Type': 'multipart/form-data'},
+                });
+                if (response.data.success && response.data.blobs && response.data.blobs.length > 0) {
+                    const blobInfo = response.data.blobs[0];
+                    this.spoTriples[idx].object = blobInfo.blobUri;
+                    this.spoTriples[idx].objectMimeType = blobInfo.mimeType;
+                    this.showToast('Uploaded: ' + blobInfo.blobUri);
+                    this.completeAndSendAdd(this.spoTriples[idx]);
+                    this.onSpoInput();
+                } else {
+                    this.showError('Upload failed: ' + (response.data.error || 'unknown error'));
+                }
+            } catch (err) {
+                this.showError('Upload failed: ' + (err.response?.data?.error || err.message));
+            } finally {
+                this.spoTriples[idx]._uploading = false;
+            }
+        },
+        onSpoDragOver(event, idx) {
+            event.dataTransfer.dropEffect = 'copy';
+            // Highlight the drop zone
+            const zone = event.currentTarget;
+            zone.classList.add('drag-over');
+        },
+        onSpoDragLeave(event, idx) {
+            const zone = event.currentTarget;
+            zone.classList.remove('drag-over');
+        },
+        onSpoDrop(event, idx) {
+            const zone = event.currentTarget;
+            zone.classList.remove('drag-over');
+
+            // Check for DataTransferItem (file drag)
+            if (event.dataTransfer.items) {
+                for (const item of event.dataTransfer.items) {
+                    if (item.kind === 'file') {
+                        const file = item.getAsFile();
+                        if (file) {
+                            this.uploadSpoFileToBlob(file, idx);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // Check for DataTransfer files
+            if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+                const file = event.dataTransfer.files[0];
+                if (file) {
+                    this.uploadSpoFileToBlob(file, idx);
+                    return;
+                }
+            }
+
+            // Check for text/URI drop from file list entries
+            const text = event.dataTransfer.getData('text/plain');
+            if (text) {
+                this.spoTriples[idx].object = text;
+                this.setObjectMimeTypeIfNeeded(idx, text);
+                this.completeAndSendAdd(this.spoTriples[idx]);
+                this.onSpoInput();
+                return;
+            }
+
+            // Check for dragged blob URIs from file list
+            const uri = event.dataTransfer.getData('application/x-atic-blob-uri');
+            if (uri) {
+                this.spoTriples[idx].object = uri;
+                this.setObjectMimeTypeIfNeeded(idx, uri);
+                this.completeAndSendAdd(this.spoTriples[idx]);
+                this.onSpoInput();
+            }
+        },
+        async onSpoPaste(event, idx) {
+            const clipboardItems = event.clipboardData.items;
+
+            // Check for files in clipboard (images)
+            for (const item of clipboardItems) {
+                if (item.kind === 'file' && item.type.startsWith('image/')) {
+                    const file = item.getAsFile();
+                    if (file) {
+                        this.uploadSpoFileToBlob(file, idx);
+                        event.preventDefault();
+                        return;
+                    }
+                }
+            }
+
+            // Check for text/URI in clipboard
+            const text = event.clipboardData.getData('text/plain');
+            if (text) {
+                this.spoTriples[idx].object = text;
+                this.completeAndSendAdd(this.spoTriples[idx]);
+                this.onSpoInput();
+                event.preventDefault();
+            }
+        },
+        sendAddPatch(subject, property, object) {
+            const patch = `A <${subject}> <${property}> <${object}> .\n`;
+            axios.patch('/dataset', patch, {
+                headers: {'Content-Type': 'text/turtle'},
+            }).catch(err => {
+                this.showError('Failed to add triple: ' + (err.response?.data || err.message));
+            });
+        },
+        sendDeletePatch(subject, property, object) {
+            const patch = `D <${subject}> <${property}> <${object}> .\n`;
+            axios.patch('/dataset', patch, {
+                headers: {'Content-Type': 'text/turtle'},
+            }).catch(err => {
+                this.showError('Failed to delete triple: ' + (err.response?.data || err.message));
+            });
+        },
+        completeAndSendAdd(row) {
+            const subject = this.spoSubject.trim();
+            const property = (row.property || '').trim();
+            const object = (row.object || '').trim();
+
+            if (!subject || !property || !object)
+                return;
+
+            this.sendAddPatch(subject, property, object);
+        },
+        // ── Helpers ──
+        isImage(item) {
+            const mime = (item.mimeType || '').toLowerCase();
+            return mime.startsWith('image/');
+        },
+        showError(msg) {
+            this.errorMsg = msg;
+            if (this.$refs?.errorModal) {
+                const modal = new bootstrap.Modal(this.$refs.errorModal);
+                modal.show();
+            }
+        },
+        showToast(msg) {
+            // Simple alert for now; can be improved with a toast component
+            const div = document.createElement('div');
+            div.className = 'alert alert-success position-fixed top-0 start-50 translate-middle-x mt-3';
+            div.style.zIndex = '9999';
+            div.textContent = msg;
+            document.body.appendChild(div);
+            setTimeout(() => div.remove(), 3000);
+        },
+    }
+}).mount('#app');
+        </script>
+    </body>
+</html>
