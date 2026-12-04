@@ -3044,6 +3044,7 @@ public class AticServer {
     private void postToken(Context ctx) {
         String username = ctx.formParam("username");
         String password = ctx.formParam("password");
+        LOGGER.info(() -> "Login attempt (password): username=" + username);
 
         User user;
         try {
@@ -3052,17 +3053,20 @@ public class AticServer {
             });
 
         } catch (IllegalStateException ex) {
+            LOGGER.warning(() -> "Login failed (password): username=" + username + " reason=User not found");
             ctx.status(401);
             ctx.json(Map.of("successful", false));
             return;
         }
 
         if (!BCrypt.checkpw(password, user.getHashedPassword())) {
+            LOGGER.warning(() -> "Login failed (password): username=" + username + " reason=Wrong password");
             ctx.status(401);
             ctx.json(Map.of("successful", false));
             return;
         }
 
+        LOGGER.info(() -> "Login successful (password): username=" + username);
         giveToken(user, ctx);
     }
 
@@ -3118,6 +3122,7 @@ public class AticServer {
 
     private void postSwitchUser(Context ctx) {
         String username = ctx.pathParam("username");
+        LOGGER.info(() -> "Switch user attempt: target=" + username);
 
         String token = getToken(ctx);
 
@@ -3138,14 +3143,17 @@ public class AticServer {
                         });
 
                     } catch (IllegalStateException ex) {
+                        LOGGER.warning(() -> "Switch user failed: target=" + username + " reason=Admin user not found");
                         ctx.status(401);
                         ctx.json(Map.of("successful", false));
                         return;
                     }
 
+                    LOGGER.info(() -> "Switch user successful: target=" + username + " method=admin_secret");
                     giveToken(user, ctx);
                     return;
                 } else {
+                    LOGGER.warning(() -> "Switch user failed: target=" + username + " method=admin_secret reason=Wrong secret");
                     ctx.status(401);
                     ctx.json(Map.of("successful", false));
                     return;
@@ -3169,17 +3177,21 @@ public class AticServer {
                         });
 
                     } catch (IllegalStateException ex) {
+                        LOGGER.warning(() -> "Switch user failed: target=" + username + " method=admin_jwt reason=User not found");
                         ctx.status(401);
                         ctx.json(Map.of("successful", false));
                         return;
                     }
 
+                    LOGGER.info(() -> "Switch user successful: target=" + username + " method=admin_jwt");
                     giveToken(user, ctx);
                 } else {
+                    LOGGER.warning(() -> "Switch user failed: target=" + username + " method=admin_jwt reason=Not admin (user=" + un + ")");
                     throw new UnauthorizedResponse("Unauthorized: admin required");
                 }
 
             } catch (JWTVerificationException e) {
+                LOGGER.warning(() -> "Switch user failed: target=" + username + " method=admin_jwt reason=Invalid token: " + e.getMessage());
                 throw new UnauthorizedResponse("Unauthorized: " + e.getMessage());
             }
         }
