@@ -13,14 +13,22 @@
         <script src="js/axios.min.js"></script>
 
         <link rel="shortcut icon" href="favicon.ico">
-        <title>Home</title>
+        <title>Home | ATIC</title>
+
+        <link href="css/home.css" rel="stylesheet" />
     </head>
     <body>
         <div class="container py-4" id="app">
 
-            <div class="row align-items-center">
+            <div class="row align-items-center home-header-row">
                 <div class="col d-flex align-items-center m-2">
-                    <h2 class="mb-0">Home</h2>
+                    <h2 class="mb-0"><i class="fas fa-home me-2"></i>ATIC Home</h2>
+                </div>
+
+                <div class="col-auto me-auto">
+                    <a href="/about" target="_blank" title="About" class="header-link">
+                        <i class="fas fa-info-circle me-1"></i> About
+                    </a>
                 </div>
 
                 <div class="col-auto ms-auto me-2" v-if="user">
@@ -33,50 +41,16 @@
 
             <br/>
 
-            <div class="row">
-                <div class="col-lg-6">
-
-                    <h4>Management</h4>
-                    <ul>
-                        <li><a href="login.html" target="_blank">Login</a></li>
-                        <li><a href="reg.html" target="_blank">Registration</a></li>
-                        <li><a href="changepw.html" target="_blank">Change Password</a></li>
-                        <li><a href="users.html" target="_blank">Users</a></li>
-                        <li><a href="querylogger-demo.html" target="_blank">Query Logger</a></li>
-                        <li><a href="fragments.html" target="_blank">Fragments</a></li>
-                        <li><a href="/about" target="_blank">About</a></li>
-                    </ul>
-
-
-                    <h4>Demos</h4>
-                    <ul>
-                        <li><a href="graph-demo.html" target="_blank">Graph</a></li>
-                        <li><a href="molecule-demo.html" target="_blank">Molecule</a></li>
-                        <li><a href="person-demo.html" target="_blank">Person</a></li>
-                        <li><a href="upload-demo.html" target="_blank">Upload</a></li>
-                        <li><a href="rml-demo.html" target="_blank">RML</a></li>
-                        <li><a href="agent-demo.html" target="_blank">Agents</a></li>
-                        <li><a href="ontology-demo.html" target="_blank">Ontology</a></li>
-                    </ul>
-                    
-                    <h4>UI</h4>
-                    <ul>
-                        <li><a href="vue-components.html" target="_blank">Vue Components</a></li>
-                    </ul>
-
-                    <h4>Services</h4>
-                    <ul>
-                        <li><a href="/sparql" target="_blank">SPARQL</a></li>
-                        <li><a href="/invex" target="_blank">Invex</a></li>
-                        <li><a href="/bridge" target="_blank">Bridge</a></li>
-                        <li><a href="/blob" target="_blank">Blob</a></li>
-                    </ul>
-                    
-                    
-                </div>
-
-                <div v-if="error_msg" class="text-danger text-center mt-3">
-                    {{ error_msg }}
+            <!-- Dynamic sections -->
+            <div class="mb-4" v-for="section in sections" :key="section.name">
+                <h4 class="mb-3"><i :class="section.icon + ' me-2'"></i>{{ section.name }}</h4>
+                <div class="d-flex flex-wrap justify-content-start">
+                    <div class="section-sq" v-for="item in section.items" :key="item.path">
+                        <a :href="item.path" target="_blank" class="nav-link text-center">
+                            <i :class="item.icon"></i><br/>
+                            <span class="fw-bold">{{ item.label }}</span>
+                        </a>
+                    </div>
                 </div>
             </div>
         </div>
@@ -96,8 +70,57 @@
         createApp({
             data() {
                 return {
-                    error_msg: "",
-                    user: null
+                    user: null,
+                    sections: [
+                        {
+                            name: 'Services',
+                            icon: 'fas fa-cogs',
+                            items: [
+                                { path: '/sparql', label: 'SPARQL', icon: 'fas fa-project-diagram' },
+                                { path: '/invex', label: 'Invex', icon: 'fas fa-search' },
+                                { path: '/bridge', label: 'Bridge', icon: 'fas fa-exchange-alt' },
+                                { path: '/blob', label: 'Blob', icon: 'fas fa-file' },
+                                { path: 'vue-components.html', label: 'Vue Components', icon: 'fab fa-vuejs' }
+                            ]
+                        },
+                        {
+                            name: 'Settings',
+                            icon: 'fas fa-sliders-h',
+                            items: [
+                                { path: 'fragments.html', label: 'Fragments', icon: 'fas fa-puzzle-piece' }
+                            ]
+                        },
+                        {
+                            name: 'User Management',
+                            icon: 'fas fa-user-cog',
+                            items: [
+                                { path: 'login.html', label: 'Login', icon: 'fas fa-sign-in-alt' },
+                                { path: 'reg.html', label: 'Registration', icon: 'fas fa-user-plus' },
+                                { path: 'changepw.html', label: 'Change Password', icon: 'fas fa-key' }
+                            ]
+                        },
+                        {
+                            name: 'Administration',
+                            icon: 'fas fa-user-shield',
+                            items: [
+                                { path: 'users.html', label: 'Users', icon: 'fas fa-users' },
+                                { path: 'querylogger-demo.html', label: 'Query Logger', icon: 'fas fa-clipboard-list' }
+                            ]
+                        },
+                        {
+                            name: 'Demos',
+                            icon: 'fas fa-play-circle',
+                            items: [
+                                { path: 'graph-demo.html', label: 'Graph', icon: 'fas fa-project-diagram' },
+                                { path: 'molecule-demo.html', label: 'Molecule', icon: 'fas fa-atom' },
+                                { path: 'person-demo.html', label: 'Person', icon: 'fas fa-user' },
+                                { path: 'upload-demo.html', label: 'Upload', icon: 'fas fa-upload' },
+                                { path: 'rml-demo.html', label: 'RML', icon: 'fas fa-file-import' },
+                                { path: 'agent-demo.html', label: 'Agents', icon: 'fas fa-robot' },
+                                { path: 'ontology-demo.html', label: 'Ontology', icon: 'fas fa-sitemap' }
+                            ]
+                        }
+                    ]
                 };
             },
             created() {
