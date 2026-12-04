@@ -104,6 +104,7 @@
                                             <span class="fw-semibold">{{ prop.key }}</span>
                                             <span v-if="prop.languageAware" class="badge bg-info ms-1">lang-aware</span>
                                             <span v-if="prop.propertyInheritance" class="badge bg-success ms-1">inherit</span>
+                                            <span v-if="prop.multivalued" class="badge bg-warning text-dark ms-1">multivalued</span>
                                             <span class="text-muted ms-1">—</span>
                                             <span v-if="prop.properties && prop.properties.length > 0" class="text-muted">
                                                 {{ prop.properties.map(p => '@id=' + p['@id']).join(', ') }}
@@ -263,6 +264,14 @@
                                                    v-model="prop.propertyInheritance" :id="'propInherit_' + propIndex">
                                             <label class="form-check-label" :for="'propInherit_' + propIndex">
                                                 Property Inheritance
+                                            </label>
+                                        </div>
+
+                                        <div class="form-check">
+                                            <input class="form-check-input" type="checkbox"
+                                                   v-model="prop.multivalued" :id="'multivalued_' + propIndex">
+                                            <label class="form-check-label" :for="'multivalued_' + propIndex">
+                                                Multivalued
                                             </label>
                                         </div>
                                     </div>
@@ -601,6 +610,7 @@ createApp({
                 key: '',
                 languageAware: false,
                 propertyInheritance: false,
+                multivalued: false,
                 properties: []
             });
         },
@@ -620,6 +630,7 @@ createApp({
                     key: 'label',
                     languageAware: true,
                     propertyInheritance: false,
+                    multivalued: false,
                     properties: [
                         {
                             "@id": "http://www.w3.org/2000/01/rdf-schema#label"
@@ -630,6 +641,7 @@ createApp({
                     key: 'comment',
                     languageAware: true,
                     propertyInheritance: false,
+                    multivalued: false,
                     properties: [
                         {
                             "@id": "http://www.w3.org/2000/01/rdf-schema#comment"
@@ -640,6 +652,7 @@ createApp({
                     key: 'type',
                     languageAware: false,
                     propertyInheritance: false,
+                    multivalued: false,
                     properties: [
                         {
                             "@id": "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
@@ -650,6 +663,7 @@ createApp({
                     key: 'icon',
                     languageAware: false,
                     propertyInheritance: true,
+                    multivalued: false,
                     properties: [
                         {
                             "@id": "https://schema.org/image"
