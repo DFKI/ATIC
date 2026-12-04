@@ -29,6 +29,8 @@
                         {{instanceName}}
                     </h1>
 
+
+
                     <form @submit.prevent="login">
                         <div class="mb-3">
                             <label class="form-label fw-bold">Username</label>
@@ -38,20 +40,53 @@
                                 placeholder="Username"
                                 v-model="username"
                                 required
+                                tabindex="1"
                                 @keyup.enter="login()"
                                 />
                         </div>
 
-                        <div class="mb-3">
-                            <label class="form-label fw-bold">Password</label>
-                            <input
-                                type="password"
-                                class="form-control"
-                                placeholder="Password"
-                                v-model="password"
-                                required
-                                @keyup.enter="login()"
-                                />
+                        <div class="btn-group btn-group-sm mb-3" role="group">
+                            <input type="radio" class="btn-check" name="authmode" autocomplete="off"
+                                   v-model="authMode" value="password" id="btnpassword">
+                            <label class="btn btn-outline-primary" for="btnpassword">Password</label>
+
+                            <input type="radio" class="btn-check" name="authmode" autocomplete="off"
+                                   v-model="authMode" value="secret" id="btnsecret">
+                            <label class="btn btn-outline-primary" for="btnsecret">Secret</label>
+                        </div>
+
+                        <div class="mb-3" v-if="authMode === 'password'">
+                            <div class="input-group">
+                                <input
+                                    :type="showPassword ? 'text' : 'password'"
+                                    class="form-control"
+                                    placeholder="Password"
+                                    v-model="password"
+                                    required
+                                    tabindex="2"
+                                    @keyup.enter="login()"
+                                    />
+                                <button class="btn btn-outline-secondary" type="button" @click="togglePassword">
+                                    <i :class="showPassword ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="mb-3" v-if="authMode === 'secret'">
+                            <div class="input-group">
+                                <input
+                                    :type="showPassword ? 'text' : 'password'"
+                                    class="form-control"
+                                    placeholder="Secret"
+                                    v-model="password"
+                                    required
+                                    tabindex="2"
+                                    @keyup.enter="login()"
+                                    />
+                                <button class="btn btn-outline-secondary" type="button" @click="togglePassword">
+                                    <i :class="showPassword ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+                                </button>
+                            </div>
                         </div>
                         <br/>
 
@@ -79,63 +114,83 @@
 
 
         <script>
-        //axios settings
-        let basePath = window.location.pathname;
-        if (basePath.endsWith('/')) {
-            basePath = basePath.slice(0, -1);
-        }
-        // remove last segment if it ends with .html
-        basePath = basePath.replace(/\/[^/]+\.html$/, '');
-        if (basePath === '') {
-            basePath = '/';
-        }
-        axios.defaults.baseURL = basePath;
-        console.log("axios baseURL is " + basePath);
+//axios settings
+let basePath = window.location.pathname;
+if (basePath.endsWith('/')) {
+    basePath = basePath.slice(0, -1);
+}
+// remove last segment if it ends with .html
+basePath = basePath.replace(/\/[^/]+\.html$/, '');
+if (basePath === '') {
+    basePath = '/';
+}
+axios.defaults.baseURL = basePath;
+console.log("axios baseURL is " + basePath);
 
-        const {createApp} = Vue;
+const {createApp} = Vue;
 
-        createApp({
-            data() {
-                return {
-                    loading: false,
-                    username: "",
-                    password: "",
-                    error_msg: ""
-                };
-            },
-            created() {
+createApp({
+    data() {
+        return {
+            loading: false,
+            authMode: "password",
+            showPassword: false,
+            username: "",
+            password: "",
+            error_msg: ""
+        };
+    },
+    created() {
 
-            },
-            methods: {
-                login() {
-                    this.loading = true;
-                    this.error_msg = "";
+    },
+    methods: {
+        togglePassword() {
+            this.showPassword = !this.showPassword;
+        },
+        login() {
+            this.loading = true;
+            this.error_msg = "";
 
-                    const formData = new FormData();
-                    formData.append('grant_type', 'password');
-                    formData.append('username', this.username);
-                    formData.append('password', this.password);
+            if (this.authMode === 'secret') {
+                // Use /auth/su/{username} with Bearer secret token
+                axios.post('../auth/su/' + encodeURIComponent(this.username), '', {
+                    headers: {'Authorization': 'Bearer ' + this.password}
+                })
+                        .then(response => {
+                            this.loading = false;
+                            if (response.data.successful) {
+                                window.location.href = response.data.redirect;
+                            } else {
+                                this.error_msg = response.data.msg || 'Login failed';
+                            }
+                        }).catch(() => {
+                    this.loading = false;
+                    this.error_msg = 'Login failed';
+                });
+            } else {
+                // Use /auth/token with username/password (normal password grant)
+                const formData = new FormData();
+                formData.append('grant_type', 'password');
+                formData.append('username', this.username);
+                formData.append('password', this.password);
 
-                    axios.post('../auth/token', formData)
-                            .then(response => {
-                                this.loading = false;
+                axios.post('../auth/token', formData)
+                        .then(response => {
+                            this.loading = false;
 
-                                //we use the cookie
-                                //const accessToken = response.data.access_token;
-                                //sessionStorage.setItem('access_token', accessToken);
-
-                                if (response.data.successful) {
-                                    window.location.href = response.data.redirect;
-                                } else {
-                                    this.error_msg = response.data.msg;
-                                }
-                            }).catch(() => {
-                        this.loading = false;
-                        this.error_msg = 'Login failed';
-                    });
-                }
+                            if (response.data.successful) {
+                                window.location.href = response.data.redirect;
+                            } else {
+                                this.error_msg = response.data.msg;
+                            }
+                        }).catch(() => {
+                    this.loading = false;
+                    this.error_msg = 'Login failed';
+                });
             }
-        }).mount('#app');
+        }
+    }
+}).mount('#app');
         </script>
     </body>
 </html>
