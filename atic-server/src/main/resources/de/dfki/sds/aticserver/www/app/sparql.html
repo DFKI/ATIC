@@ -11,7 +11,34 @@
         <script src="/app/js/vue.global.prod.js" ></script>
         <script src="/app/js/axios.min.js"></script>
 
+        <!-- Ace Editor -->
+        <script src="/app/js/ace.js"></script>
+        <script>
+            ace.config.set("basePath", "/app/js");
+        </script>
+        <!-- Ace Editor mode: SPARQL -->
+        <script src="/app/js/mode-sparql.js"></script>
+
         <link rel="shortcut icon" href="/app/favicon.ico">
+
+        <style>
+            .ace-editor-container {
+                width: 100%;
+                height: 300px;
+                border: 1px solid #dee2e6;
+                border-radius: 4px;
+            }
+            /* URIs (IRI references like <...>) in dark blue */
+            .ace-editor-container .ace_support.ace_constant.ace_sparql {
+                color: #0033a0 !important;
+            }
+            /* CURIEs like rdf:type, xsd:string, owl:Thing, etc. */
+            .ace-editor-container .ace_support.ace_type.ace_datatype.ace_rdf.ace_schema.ace_sparql,
+            .ace-editor-container .ace_support.ace_type.ace_datatype.ace_xsd.ace_schema.ace_sparql,
+            .ace-editor-container .ace_support.ace_type.ace_datatype.ace_owl.ace_sparql {
+                color: #0033a0 !important;
+            }
+        </style>
 
         <title>SPARQL | {{instanceName}}</title>
     </head>
@@ -164,13 +191,11 @@
                         </button>
                     </label>
 
-                    <textarea
+                    <div
                         v-if="activeQuery"
-                        class="form-control font-monospace"
-                        style="font-size: 12px"
-                        rows="10"
-                        v-model="activeQuery.content"
-                        ></textarea>
+                        id="editor-sparql"
+                        class="ace-editor-container"
+                    ></div>
                 </div>
             </div>
 
@@ -414,7 +439,7 @@ var app = createApp({
 
             editingTabIndex: null,
             
-            prefixMap: {}, 
+            prefixMap: {},
 
             activeResultTab: "table",
 
@@ -431,7 +456,10 @@ var app = createApp({
 `,
 
             defaultPrefixes: `{{defaultPrefixes}}
-`
+`,
+
+            // Ace editor
+            aceEditor: null
         };
     },
 
@@ -468,6 +496,18 @@ var app = createApp({
     mounted() {
         this.getAuthMe();
         this.loadState();
+        this.$nextTick(() => this.syncEditorToQuery());
+    },
+    updated() {
+        if (this.activeQuery) {
+            this.syncEditorToQuery();
+        }
+    },
+    beforeUnmount() {
+        if (this.aceEditor) {
+            this.aceEditor.destroy();
+            this.aceEditor = null;
+        }
     },
 
     watch: {
@@ -488,6 +528,17 @@ var app = createApp({
         activeQueryIndex: {
             handler() {
                 this.saveState();
+                if (this.activeQuery) {
+                    this.syncEditorToQuery();
+                }
+            }
+        },
+
+        activeQuery: {
+            handler(newVal) {
+                if (newVal) {
+                    this.syncEditorToQuery();
+                }
             }
         },
 
@@ -773,6 +824,47 @@ var app = createApp({
             axios.post('/auth/logout').then(response => {
                 window.location.href = response.data.redirect;
             });
+        },
+
+        // ---- Ace Editor ----
+        initAceEditor() {
+            if (this.aceEditor) return;
+            const container = document.getElementById('editor-sparql');
+            if (!container) return;
+            const editor = ace.edit('editor-sparql');
+            editor.setTheme('ace/theme/github');
+            editor.session.setMode('ace/mode/sparql');
+            editor.setOptions({
+                useWorker: false,
+                fontSize: '13px',
+                tabSize: 2,
+                useSoftTabs: true,
+                showPrintMargin: false,
+                wrap: true,
+                highlightActiveLine: true,
+                behavioursEnabled: true
+            });
+            editor.session.on('change', () => {
+                if (this.activeQuery) {
+                    this.activeQuery.content = editor.getValue();
+                    this.saveState();
+                }
+            });
+            this.aceEditor = editor;
+        },
+
+        syncEditorToQuery() {
+            if (!this.aceEditor) {
+                this.initAceEditor();
+            }
+            if (this.aceEditor && this.activeQuery) {
+                const editorVal = this.aceEditor.getValue();
+                const queryVal = this.activeQuery.content;
+                if (editorVal !== queryVal) {
+                    this.aceEditor.setValue(queryVal, -1);
+                }
+                this.aceEditor.resize(true);
+            }
         }
     },
 
