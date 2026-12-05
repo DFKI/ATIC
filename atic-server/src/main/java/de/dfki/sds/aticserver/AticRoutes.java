@@ -10,11 +10,10 @@ import de.dfki.sds.atic.ac.PrincipalPermission;
 import de.dfki.sds.atic.ac.User;
 import de.dfki.sds.atic.ac.UserGroupManagement;
 import de.dfki.sds.atic.agent.Attachment;
-import de.dfki.sds.atic.conf.ConfigLoader;
-import de.dfki.sds.atic.agent.Message;
 import de.dfki.sds.atic.agent.Message;
 import de.dfki.sds.atic.agent.Session;
 import de.dfki.sds.atic.agent.SessionListener;
+import de.dfki.sds.atic.conf.ConfigLoader;
 import de.dfki.sds.atic.helper.JSONUtils;
 import de.dfki.sds.atic.invex.AticQueryResults;
 import de.dfki.sds.atic.invex.QueryOptions;
@@ -41,11 +40,33 @@ import io.javalin.http.Cookie;
 import io.javalin.http.HandlerType;
 import io.javalin.http.HttpStatus;
 import io.javalin.http.NotFoundResponse;
-import io.javalin.http.sse.SseClient;
 import io.javalin.http.UnauthorizedResponse;
 import io.javalin.http.UploadedFile;
-import jakarta.json.Json;
+import io.javalin.http.sse.SseClient;
 import jakarta.json.JsonObject;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.StringReader;
+import java.io.StringWriter;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import org.apache.commons.io.input.ReaderInputStream;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.jena.graph.Graph;
@@ -81,35 +102,10 @@ import org.apache.jena.update.UpdateRequest;
 import org.apache.jena.vocabulary.RDF;
 import org.apache.jena.vocabulary.RDFS;
 import org.apache.jena.vocabulary.VOID;
-import org.mindrot.jbcrypt.BCrypt;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-
-import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.StringReader;
-import java.io.StringWriter;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.UUID;
-import java.util.logging.LogRecord;
-import java.util.logging.Logger;
-import java.util.stream.Collectors;
+import org.mindrot.jbcrypt.BCrypt;
 
 /**
  * HTTP route registration and handler methods for ATIC.
@@ -121,12 +117,13 @@ import java.util.stream.Collectors;
  *   routes.registerRoutes(javalin.getRoutes());
  * </pre>
  * <p>
- * When used via {@code AticServer}, the {@code init()} method internally
- * creates this class and delegates route registration to it.
+ * When used via {@code AticServer}, the {@code init()} method internally creates this class and delegates route registration to it.
  */
 public class AticRoutes {
 
-    private static final Logger LOGGER = Logger.getLogger(AticRoutes.class.getName());
+    private static final Logger DEFAULT_LOGGER = Logger.getLogger(AticRoutes.class.getName());
+
+    private Logger logger;
 
     private final SqliteAticDatasetGraph datasetGraph;
     private final AticConfig config;
@@ -136,17 +133,28 @@ public class AticRoutes {
      * Creates a new AticRoutes instance with the given dependencies.
      *
      * @param datasetGraph the RDF dataset graph (must not be null)
-     * @param config       the ATIC configuration (must not be null)
+     * @param config the ATIC configuration (must not be null)
      */
     public AticRoutes(SqliteAticDatasetGraph datasetGraph, AticConfig config) {
+        this(datasetGraph, config, DEFAULT_LOGGER);
+    }
+
+    /**
+     * Creates a new AticRoutes instance, reusing the given Logger so all log output goes through a single handler chain.
+     *
+     * @param datasetGraph the RDF dataset graph (must not be null)
+     * @param config the ATIC configuration (must not be null)
+     * @param logger the Logger to use (reused from AticServer or caller)
+     */
+    public AticRoutes(SqliteAticDatasetGraph datasetGraph, AticConfig config, Logger logger) {
         this.datasetGraph = Objects.requireNonNull(datasetGraph, "datasetGraph must not be null");
         this.config = Objects.requireNonNull(config, "config must not be null");
+        this.logger = Objects.requireNonNull(logger, "logger must not be null");
     }
 
     // ==============================
     // Route Registration
     // ==============================
-
     /**
      * Registers all ATIC HTTP routes on the given {@link RoutesConfig}.
      *
@@ -276,18 +284,17 @@ public class AticRoutes {
     // ==============================
     // Configuration-Driven CRUD Endpoints (CDCE)
     // ==============================
-
     private void initCDCE(RoutesConfig routes) {
         File cdceFolder = new File(config.home, "cdce");
         if (!cdceFolder.exists() || !cdceFolder.isDirectory()) {
-            LOGGER.warning("CDCE folder not found: " + cdceFolder.getAbsolutePath());
+            logger.warning("CDCE folder not found: " + cdceFolder.getAbsolutePath());
             return;
         }
 
         String resourcePath = "/de/dfki/sds/aticserver/cdce/";
         List<String> resourceNames = List.of("rml-project.yml");
         for (String resourceName : resourceNames) {
-            LOGGER.info("Load CDCE config from resources: " + resourceName);
+            logger.info("Load CDCE config from resources: " + resourceName);
             ConfigDrivenCrudEndpoints cdce = new ConfigDrivenCrudEndpoints(resourcePath + resourceName);
             cdce.register(routes, config.cdceEndpointPath, datasetGraph);
         }
@@ -299,7 +306,7 @@ public class AticRoutes {
 
         for (File file : files) {
             if (file.isFile() && file.getName().endsWith(".yml")) {
-                LOGGER.info("Found CDCE config: " + file.getAbsolutePath());
+                logger.info("Found CDCE config: " + file.getAbsolutePath());
                 ConfigDrivenCrudEndpoints cdce = new ConfigDrivenCrudEndpoints(file);
                 cdce.register(routes, config.cdceEndpointPath, datasetGraph);
             }
@@ -314,10 +321,8 @@ public class AticRoutes {
     // ==============================
     // Static utility (called from AticServer for backward compatibility)
     // ==============================
-
     /**
-     * Static wrapper for backward compatibility. AticServer.transferContext()
-     * delegates to this method.
+     * Static wrapper for backward compatibility. AticServer.transferContext() delegates to this method.
      */
     /*package*/ static void transferContext(Context javalinContext, org.apache.jena.sparql.util.Context jenaContext) {
         int userId = javalinContext.attribute("user.id");
@@ -357,7 +362,6 @@ public class AticRoutes {
     // ==============================
     // HTTP Handlers
     // ==============================
-
     private void getAppLogin(Context ctx) throws IOException {
         InputStream is = AticRoutes.class.getResourceAsStream(
                 "/de/dfki/sds/aticserver/www/app/login.html"
@@ -486,8 +490,8 @@ public class AticRoutes {
             Node graphNode;
 
             if (ctx.body().isBlank()) {
-                graphNode = Txn.calculateWrite(datasetGraph, () ->
-                        datasetGraph.addGraph(Graph.emptyGraph, ictx));
+                graphNode = Txn.calculateWrite(datasetGraph, ()
+                        -> datasetGraph.addGraph(Graph.emptyGraph, ictx));
             } else {
                 JSONObject body = new JSONObject(ctx.body());
                 String graphNameStr = body.optString("graph", null);
@@ -501,11 +505,11 @@ public class AticRoutes {
                 JSONObject config = body.optJSONObject("config");
 
                 if (method != null && config != null) {
-                    Txn.executeWrite(datasetGraph, () ->
-                            datasetGraph.addVirtualGraph(graphNode, method, config, ictx));
+                    Txn.executeWrite(datasetGraph, ()
+                            -> datasetGraph.addVirtualGraph(graphNode, method, config, ictx));
                 } else {
-                    Txn.executeWrite(datasetGraph, () ->
-                            datasetGraph.addGraph(graphNode, Graph.emptyGraph, ictx));
+                    Txn.executeWrite(datasetGraph, ()
+                            -> datasetGraph.addGraph(graphNode, Graph.emptyGraph, ictx));
                 }
             }
 
@@ -569,8 +573,12 @@ public class AticRoutes {
     }
 
     private static String nodeKey(Node node) {
-        if (node.isURI()) return "U:" + node.getURI();
-        if (node.isBlank()) return "B:" + node.getBlankNodeLabel();
+        if (node.isURI()) {
+            return "U:" + node.getURI();
+        }
+        if (node.isBlank()) {
+            return "B:" + node.getBlankNodeLabel();
+        }
         if (node.isLiteral()) {
             return "L:" + node.getLiteralLexicalForm()
                     + "|lang=" + Objects.toString(node.getLiteralLanguage(), "")
@@ -656,12 +664,29 @@ public class AticRoutes {
     }
 
     // ---------- share ----------
-    private void postShareGraphs(Context ctx) { handleShareUnshare(ctx, "graph", true); }
-    private void deleteShareGraphs(Context ctx) { handleShareUnshare(ctx, "graph", false); }
-    private void getGraphAccess(Context ctx) { handleGetAccess(ctx, "graph"); }
-    private void postShareResources(Context ctx) { handleShareUnshare(ctx, "resource", true); }
-    private void deleteShareResources(Context ctx) { handleShareUnshare(ctx, "resource", false); }
-    private void getResourceAccess(Context ctx) { handleGetAccess(ctx, "resource"); }
+    private void postShareGraphs(Context ctx) {
+        handleShareUnshare(ctx, "graph", true);
+    }
+
+    private void deleteShareGraphs(Context ctx) {
+        handleShareUnshare(ctx, "graph", false);
+    }
+
+    private void getGraphAccess(Context ctx) {
+        handleGetAccess(ctx, "graph");
+    }
+
+    private void postShareResources(Context ctx) {
+        handleShareUnshare(ctx, "resource", true);
+    }
+
+    private void deleteShareResources(Context ctx) {
+        handleShareUnshare(ctx, "resource", false);
+    }
+
+    private void getResourceAccess(Context ctx) {
+        handleGetAccess(ctx, "resource");
+    }
 
     private void handleShareUnshare(Context ctx, String mode, boolean isShare) {
         JSONObject json = new JSONObject(ctx.body());
@@ -669,11 +694,15 @@ public class AticRoutes {
         JSONArray itemsArray = json.getJSONArray(itemsKey);
 
         Set<String> items = new HashSet<>();
-        for (int i = 0; i < itemsArray.length(); i++) items.add(itemsArray.getString(i));
+        for (int i = 0; i < itemsArray.length(); i++) {
+            items.add(itemsArray.getString(i));
+        }
 
         JSONArray groupArray = json.getJSONArray("groups");
         Set<String> groupUris = new HashSet<>();
-        for (int i = 0; i < groupArray.length(); i++) groupUris.add(groupArray.getString(i));
+        for (int i = 0; i < groupArray.length(); i++) {
+            groupUris.add(groupArray.getString(i));
+        }
 
         String message = json.optString("message", "");
         String sessionId = json.optString("sessionId", "session-" + UUID.randomUUID().toString());
@@ -725,8 +754,11 @@ public class AticRoutes {
                 ppJson.put("principalUri", pp.getPrincipal().getUri());
                 ppJson.put("principalShareUri", pp.getPrincipal().getShareUri());
                 ppJson.put("permission", pp.getPermission().name());
-                if (pp.getPrincipal() instanceof User) ppJson.put("type", "user");
-                else if (pp.getPrincipal() instanceof Group) ppJson.put("type", "group");
+                if (pp.getPrincipal() instanceof User) {
+                    ppJson.put("type", "user");
+                } else if (pp.getPrincipal() instanceof Group) {
+                    ppJson.put("type", "group");
+                }
                 principalsArray.put(ppJson);
             }
             response.put(entry.getKey(), principalsArray);
@@ -779,7 +811,10 @@ public class AticRoutes {
 
         if (accept != null && accept.contains("text/html")) {
             try (InputStream is = AticRoutes.class.getResourceAsStream("/de/dfki/sds/aticserver/www/app/sparql.html")) {
-                if (is == null) { ctx.status(404).result("sparql.html not found"); return; }
+                if (is == null) {
+                    ctx.status(404).result("sparql.html not found");
+                    return;
+                }
                 String html = new String(is.readAllBytes(), StandardCharsets.UTF_8);
                 html = html.replace("{{defaultTimeout}}", "" + config.sparqlTimeout);
                 html = html.replace("{{defaultQuery}}", config.sparqlDefaultquery.trim());
@@ -813,7 +848,9 @@ public class AticRoutes {
             return;
         }
 
-        if (accept == null || accept.isEmpty()) accept = "application/sparql-results+json";
+        if (accept == null || accept.isEmpty()) {
+            accept = "application/sparql-results+json";
+        }
 
         Query queryObj = QueryFactory.create(queryString);
         Dataset dataset = DatasetFactory.wrap(datasetGraph);
@@ -857,13 +894,17 @@ public class AticRoutes {
                 Model model = qExec.execConstruct();
                 String format;
                 if (accept.contains("json") && accept.contains("ld+json")) {
-                    format = "JSON-LD"; ctx.contentType("application/ld+json");
+                    format = "JSON-LD";
+                    ctx.contentType("application/ld+json");
                 } else if (accept.contains("turtle")) {
-                    format = "TURTLE"; ctx.contentType("text/turtle");
+                    format = "TURTLE";
+                    ctx.contentType("text/turtle");
                 } else if (accept.contains("rdf+xml")) {
-                    format = "RDF/XML"; ctx.contentType("application/rdf+xml");
+                    format = "RDF/XML";
+                    ctx.contentType("application/rdf+xml");
                 } else {
-                    format = "N-TRIPLES"; ctx.contentType("application/n-triples");
+                    format = "N-TRIPLES";
+                    ctx.contentType("application/n-triples");
                 }
                 StringWriter sw = new StringWriter();
                 model.write(sw, format);
@@ -931,7 +972,10 @@ public class AticRoutes {
 
         if (HandlerType.GET.equals(method) && accept != null && accept.contains("text/html")) {
             try (InputStream is = AticRoutes.class.getResourceAsStream("/de/dfki/sds/aticserver/www/app/invex.html")) {
-                if (is == null) { ctx.status(404).result("invex.html not found"); return; }
+                if (is == null) {
+                    ctx.status(404).result("invex.html not found");
+                    return;
+                }
                 ctx.html(new String(is.readAllBytes(), StandardCharsets.UTF_8));
                 return;
             }
@@ -962,15 +1006,26 @@ public class AticRoutes {
         if (operation.equals("continue")) {
             String queryProcessId = body.optString("queryProcessID");
             aqr = datasetGraph.calculateRead(() -> {
-                try { return datasetGraph.proceedWithQuery(queryProcessId); }
-                catch (Exception ex) { throw new RuntimeException(ex); }
+                try {
+                    return datasetGraph.proceedWithQuery(queryProcessId);
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
             });
         } else {
             QueryOptions qo = new QueryOptions();
-            if (body.has("queryProcessID") && !body.isNull("queryProcessID")) qo.setQueryProcessID(body.getString("queryProcessID"));
-            if (body.has("searchString") && !body.isNull("searchString")) qo.setSearchString(body.getString("searchString"));
-            if (body.has("limit") && !body.isNull("limit")) qo.setLimit(body.getInt("limit"));
-            if (body.has("offset") && !body.isNull("offset")) qo.setOffset(body.getInt("offset"));
+            if (body.has("queryProcessID") && !body.isNull("queryProcessID")) {
+                qo.setQueryProcessID(body.getString("queryProcessID"));
+            }
+            if (body.has("searchString") && !body.isNull("searchString")) {
+                qo.setSearchString(body.getString("searchString"));
+            }
+            if (body.has("limit") && !body.isNull("limit")) {
+                qo.setLimit(body.getInt("limit"));
+            }
+            if (body.has("offset") && !body.isNull("offset")) {
+                qo.setOffset(body.getInt("offset"));
+            }
             qo.setUserID(userId);
             aqr = datasetGraph.initializeQuery(qo);
         }
@@ -987,12 +1042,16 @@ public class AticRoutes {
         List<Node> nodes = aqr.getFoundNodes();
         if (nodes != null) {
             JSONArray nodesJson = new JSONArray();
-            for (Node node : nodes) nodesJson.put(node != null ? node.toString() : JSONObject.NULL);
+            for (Node node : nodes) {
+                nodesJson.put(node != null ? node.toString() : JSONObject.NULL);
+            }
             resp.put("foundNodes", nodesJson);
         }
 
         String processID = aqr.getQueryProcessID();
-        if (processID != null) resp.put("queryProcessID", processID);
+        if (processID != null) {
+            resp.put("queryProcessID", processID);
+        }
 
         QueryResults raw = aqr.getRawResults();
         if (raw != null) {
@@ -1007,13 +1066,19 @@ public class AticRoutes {
             rawJson.put("luceneLowerBound", raw.getLuceneLowerBound());
             rawJson.put("returnedResourceIDsCount", raw.getReturnedResourceIDsCount());
             String rawProcessID = raw.getQueryProcessID();
-            if (rawProcessID != null) rawJson.put("queryProcessID", rawProcessID);
+            if (rawProcessID != null) {
+                rawJson.put("queryProcessID", rawProcessID);
+            }
             String error = raw.getError();
-            if (error != null) rawJson.put("error", error);
+            if (error != null) {
+                rawJson.put("error", error);
+            }
             long[] ids = raw.getFoundResourceIDs();
             if (ids != null) {
                 JSONArray idsJson = new JSONArray();
-                for (long id : ids) idsJson.put(id);
+                for (long id : ids) {
+                    idsJson.put(id);
+                }
                 rawJson.put("foundResourceIDs", idsJson);
             }
             resp.put("rawResults", rawJson);
@@ -1053,7 +1118,9 @@ public class AticRoutes {
         RDFPatch patch = RDFPatchOps.read(new ReaderInputStream.Builder()
                 .setReader(new StringReader(ctx.body())).setCharset(StandardCharsets.UTF_8).get());
 
-        if (undo) patch = Utils.invertPatch(patch);
+        if (undo) {
+            patch = Utils.invertPatch(patch);
+        }
 
         final RDFPatch finalPatch = patch;
         datasetGraph.executeWrite(() -> datasetGraph.apply(finalPatch, ictx));
@@ -1074,12 +1141,16 @@ public class AticRoutes {
 
         Map<Node, AticVirtualGraph> vkgMap = datasetGraph.getVirtualGraphMap();
         AticVirtualGraph graph = vkgMap.get(NodeFactory.createURI(uri));
-        if (graph == null) throw new IllegalStateException("Virtual graph not loaded: " + uri);
+        if (graph == null) {
+            throw new IllegalStateException("Virtual graph not loaded: " + uri);
+        }
 
         try {
-            AticVirtualGraphResponse resp = datasetGraph.calculateRead(() ->
-                    graph.handleRequest(method.toString(), cleanPath, queryParamMap, ictx));
-            if (resp == null) throw new RuntimeException("response is null");
+            AticVirtualGraphResponse resp = datasetGraph.calculateRead(()
+                    -> graph.handleRequest(method.toString(), cleanPath, queryParamMap, ictx));
+            if (resp == null) {
+                throw new RuntimeException("response is null");
+            }
             ctx.status(resp.getStatus());
             ctx.contentType(resp.getContentType());
             ctx.result(resp.getInputStream());
@@ -1090,8 +1161,11 @@ public class AticRoutes {
 
     // ---------- config ----------
     private void getAllConfig(Context ctx) {
-        try { ctx.json(ConfigLoader.toJson(config).toMap()); }
-        catch (Exception e) { ctx.status(500).result("Failed to serialize config"); }
+        try {
+            ctx.json(ConfigLoader.toJson(config).toMap());
+        } catch (Exception e) {
+            ctx.status(500).result("Failed to serialize config");
+        }
     }
 
     private void getSingleConfig(Context ctx) {
@@ -1141,7 +1215,9 @@ public class AticRoutes {
 
         for (UploadedFile file : ctx.uploadedFiles("file")) {
             Lang lang = RDFLanguages.filenameToLang(file.filename());
-            if (lang == null) lang = Lang.TURTLE;
+            if (lang == null) {
+                lang = Lang.TURTLE;
+            }
 
             datasetGraph.begin(ReadWrite.WRITE);
             try (InputStream in = file.content()) {
@@ -1180,7 +1256,9 @@ public class AticRoutes {
                 if (fullPath) {
                     logicalPath = pathPrefix;
                 } else {
-                    if (!pathPrefix.startsWith("/")) pathPrefix = "/" + pathPrefix;
+                    if (!pathPrefix.startsWith("/")) {
+                        pathPrefix = "/" + pathPrefix;
+                    }
                     logicalPath = pathPrefix.endsWith("/") ? pathPrefix + originalFilename : pathPrefix + "/" + originalFilename;
                 }
             } else {
@@ -1192,7 +1270,9 @@ public class AticRoutes {
             try {
                 InputStream content = uploadedFile.content();
                 String mimeType = uploadedFile.contentType();
-                if (mimeType == null || mimeType.isBlank()) mimeType = "application/octet-stream";
+                if (mimeType == null || mimeType.isBlank()) {
+                    mimeType = "application/octet-stream";
+                }
                 final InputStream fileContent = content;
                 final String finalMimeType = mimeType;
 
@@ -1226,7 +1306,10 @@ public class AticRoutes {
 
         if (HandlerType.GET.equals(method) && accept != null && accept.contains("text/html")) {
             try (InputStream is = AticRoutes.class.getResourceAsStream("/de/dfki/sds/aticserver/www/app/blob.html")) {
-                if (is == null) { ctx.status(404).result("blob.html not found"); return; }
+                if (is == null) {
+                    ctx.status(404).result("blob.html not found");
+                    return;
+                }
                 ctx.html(new String(is.readAllBytes(), StandardCharsets.UTF_8));
                 return;
             } catch (IOException ex) {
@@ -1237,7 +1320,9 @@ public class AticRoutes {
         InvocationContext ictx = fromJavalinContext(ctx);
         BlobGraph blobGraph = datasetGraph.getBlobGraph();
         String folder = ctx.queryParam("path");
-        if (folder == null || folder.isBlank()) folder = "";
+        if (folder == null || folder.isBlank()) {
+            folder = "";
+        }
 
         final String fp = folder;
         List<JSONObject> blobs = datasetGraph.calculateRead(() -> {
@@ -1248,7 +1333,9 @@ public class AticRoutes {
                     entry.put("blobUri", blobGraph.getURI(entry.getString("path"), ictx));
                     entry.put("sha256", blobGraph.getSHA256(entry.getString("path"), ictx));
                     String mimeType = blobGraph.getMimeTypeByPath(entry.getString("path"), ictx);
-                    if (mimeType != null) entry.put("mimeType", mimeType);
+                    if (mimeType != null) {
+                        entry.put("mimeType", mimeType);
+                    }
                 }
                 result.add(entry);
             }
@@ -1268,8 +1355,8 @@ public class AticRoutes {
         String filepath = ctx.pathParam("path");
 
         try {
-            String[] info = datasetGraph.calculateRead(() ->
-                    new String[]{blobGraph.getURI(filepath, ictx), blobGraph.getSHA256(filepath, ictx)});
+            String[] info = datasetGraph.calculateRead(()
+                    -> new String[]{blobGraph.getURI(filepath, ictx), blobGraph.getSHA256(filepath, ictx)});
             ctx.json(Map.of("filepath", filepath, "blobUri", info[0], "sha256", info[1]));
         } catch (IllegalStateException e) {
             ctx.status(404).json(Map.of("success", false, "error", "File not found: " + filepath));
@@ -1294,8 +1381,8 @@ public class AticRoutes {
                 resource = "/" + resource.replaceFirst("^/+", "");
                 String pathForLookup = resource;
                 String[] info = datasetGraph.calculateRead(() -> new String[]{
-                        blobGraph.getSHA256(pathForLookup, ictx),
-                        blobGraph.getMimeTypeByPath(pathForLookup, ictx)});
+                    blobGraph.getSHA256(pathForLookup, ictx),
+                    blobGraph.getMimeTypeByPath(pathForLookup, ictx)});
                 String sha256 = info[0];
                 mimeType = info[1];
                 if (sha256 == null || sha256.isBlank()) {
@@ -1309,7 +1396,9 @@ public class AticRoutes {
             return;
         }
 
-        if (mimeType == null) mimeType = "application/octet-stream";
+        if (mimeType == null) {
+            mimeType = "application/octet-stream";
+        }
 
         String filename;
         if (resource.startsWith(BlobGraph.NS_BLOB)) {
@@ -1329,8 +1418,12 @@ public class AticRoutes {
         BlobGraph blobGraph = datasetGraph.getBlobGraph();
 
         JSONObject body;
-        try { body = new JSONObject(ctx.body()); }
-        catch (JSONException e) { ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body")); return; }
+        try {
+            body = new JSONObject(ctx.body());
+        } catch (JSONException e) {
+            ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body"));
+            return;
+        }
 
         Object[] resultHolder = new Object[1];
         datasetGraph.executeWrite(() -> {
@@ -1341,9 +1434,13 @@ public class AticRoutes {
                 JSONArray uriArray = body.optJSONArray("uris");
                 if (uriArray != null) {
                     for (int i = 0; i < uriArray.length(); i++) {
-                        if (uriArray.isNull(i)) continue;
+                        if (uriArray.isNull(i)) {
+                            continue;
+                        }
                         String blobUri = uriArray.optString(i);
-                        if (blobUri == null || blobUri.isEmpty()) continue;
+                        if (blobUri == null || blobUri.isEmpty()) {
+                            continue;
+                        }
                         try {
                             String sha256 = blobUri.startsWith(BlobGraph.NS_BLOB)
                                     ? blobUri.substring(BlobGraph.NS_BLOB.length()) : blobUri;
@@ -1363,9 +1460,13 @@ public class AticRoutes {
                 JSONArray pathArray = body.optJSONArray("paths");
                 if (pathArray != null) {
                     for (int i = 0; i < pathArray.length(); i++) {
-                        if (pathArray.isNull(i)) continue;
+                        if (pathArray.isNull(i)) {
+                            continue;
+                        }
                         String fp = pathArray.optString(i);
-                        if (fp == null || fp.isEmpty()) continue;
+                        if (fp == null || fp.isEmpty()) {
+                            continue;
+                        }
                         try {
                             blobGraph.deleteByPath(fp, ictx);
                             deleted.add(fp);
@@ -1392,8 +1493,12 @@ public class AticRoutes {
         BlobGraph blobGraph = datasetGraph.getBlobGraph();
 
         JSONObject body;
-        try { body = new JSONObject(ctx.body()); }
-        catch (JSONException e) { ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body")); return; }
+        try {
+            body = new JSONObject(ctx.body());
+        } catch (JSONException e) {
+            ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body"));
+            return;
+        }
 
         String sourcePath = normalizePath(body.optString("sourcePath"));
         String targetPath = normalizePath(body.optString("targetPath"));
@@ -1417,8 +1522,12 @@ public class AticRoutes {
         BlobGraph blobGraph = datasetGraph.getBlobGraph();
 
         JSONObject body;
-        try { body = new JSONObject(ctx.body()); }
-        catch (JSONException e) { ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body")); return; }
+        try {
+            body = new JSONObject(ctx.body());
+        } catch (JSONException e) {
+            ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body"));
+            return;
+        }
 
         String sourcePath = body.optString("path");
         if (sourcePath == null) {
@@ -1429,7 +1538,7 @@ public class AticRoutes {
         String[] info;
         try {
             info = datasetGraph.calculateRead(() -> new String[]{
-                    blobGraph.getURI(sourcePath, ictx), blobGraph.getSHA256(sourcePath, ictx)});
+                blobGraph.getURI(sourcePath, ictx), blobGraph.getSHA256(sourcePath, ictx)});
         } catch (Exception e) {
             ctx.status(404).json(Map.of("success", false, "error", "File not found: " + sourcePath));
             return;
@@ -1444,8 +1553,12 @@ public class AticRoutes {
         BlobGraph blobGraph = datasetGraph.getBlobGraph();
 
         JSONObject body;
-        try { body = new JSONObject(ctx.body()); }
-        catch (JSONException e) { ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body")); return; }
+        try {
+            body = new JSONObject(ctx.body());
+        } catch (JSONException e) {
+            ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body"));
+            return;
+        }
 
         String clipboardPath = ctx.sessionAttribute("blobClipboard");
         String destFolder = body.optString("destFolder");
@@ -1453,7 +1566,9 @@ public class AticRoutes {
             ctx.status(400).json(Map.of("success", false, "error", "Clipboard is empty. Copy a file first."));
             return;
         }
-        if (destFolder == null) destFolder = "";
+        if (destFolder == null) {
+            destFolder = "";
+        }
         destFolder = normalizePath(destFolder);
 
         String baseName = new File(clipboardPath).getName();
@@ -1474,8 +1589,12 @@ public class AticRoutes {
         BlobGraph blobGraph = datasetGraph.getBlobGraph();
 
         JSONObject body;
-        try { body = new JSONObject(ctx.body()); }
-        catch (JSONException e) { ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body")); return; }
+        try {
+            body = new JSONObject(ctx.body());
+        } catch (JSONException e) {
+            ctx.status(400).json(Map.of("success", false, "error", "Invalid JSON body"));
+            return;
+        }
 
         String sourcePath = body.optString("sourcePath");
         String destFolder = body.optString("destFolder");
@@ -1483,7 +1602,9 @@ public class AticRoutes {
             ctx.status(400).json(Map.of("success", false, "error", "Missing required field: sourcePath"));
             return;
         }
-        if (destFolder == null) destFolder = "";
+        if (destFolder == null) {
+            destFolder = "";
+        }
         destFolder = normalizePath(destFolder);
 
         String baseName = new File(sourcePath).getName();
@@ -1500,10 +1621,18 @@ public class AticRoutes {
     }
 
     private static String normalizePath(String path) {
-        if (path == null || path.isEmpty()) return "/";
-        if (!path.startsWith("/")) path = "/" + path;
-        while (path.contains("//")) path = path.replace("//", "/");
-        if (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
+        if (path == null || path.isEmpty()) {
+            return "/";
+        }
+        if (!path.startsWith("/")) {
+            path = "/" + path;
+        }
+        while (path.contains("//")) {
+            path = path.replace("//", "/");
+        }
+        if (path.length() > 1 && path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
         return path;
     }
 
@@ -1514,7 +1643,10 @@ public class AticRoutes {
 
         if (method.equals("GET") && accept != null && accept.contains("text/html")) {
             try (InputStream is = AticRoutes.class.getResourceAsStream("/de/dfki/sds/aticserver/www/app/bridge.html")) {
-                if (is == null) { ctx.status(404).result("bridge.html not found"); return; }
+                if (is == null) {
+                    ctx.status(404).result("bridge.html not found");
+                    return;
+                }
                 String html = new String(is.readAllBytes(), StandardCharsets.UTF_8);
                 html = html.replace("{{defaultTimeout}}", "" + config.bridgeTimeout);
                 html = html.replace("{{defaultTemplate}}", config.bridgeDefaulTemplate.trim());
@@ -1537,13 +1669,17 @@ public class AticRoutes {
             case "QUERY": {
                 Map<String, List<String>> queryParams = ctx.queryParamMap();
                 JSONObject template = JSONUtils.parseOrdered(ctx.body());
-                Object result = datasetGraph.calculateRead(() ->
-                        rdfJsonBridge.toJson(queryParams, template, datasetGraph, ictx));
+                Object result = datasetGraph.calculateRead(()
+                        -> rdfJsonBridge.toJson(queryParams, template, datasetGraph, ictx));
 
                 String stringRepr;
-                if (result instanceof JSONObject jsonObj) stringRepr = jsonObj.toString(2);
-                else if (result instanceof JSONArray jsonArr) stringRepr = jsonArr.toString(2);
-                else stringRepr = result.toString();
+                if (result instanceof JSONObject jsonObj) {
+                    stringRepr = jsonObj.toString(2);
+                } else if (result instanceof JSONArray jsonArr) {
+                    stringRepr = jsonArr.toString(2);
+                } else {
+                    stringRepr = result.toString();
+                }
                 ctx.json(stringRepr);
                 break;
             }
@@ -1555,8 +1691,8 @@ public class AticRoutes {
                 Map<String, List<String>> queryParamsForPatch = ctx.queryParamMap();
                 JSONObject request = new JSONObject(ctx.body());
 
-                RDFPatch patch = datasetGraph.calculateRead(() ->
-                        rdfJsonBridge.toPatch(method, queryParamsForPatch, request.get("data"),
+                RDFPatch patch = datasetGraph.calculateRead(()
+                        -> rdfJsonBridge.toPatch(method, queryParamsForPatch, request.get("data"),
                                 request.getJSONObject("template"),
                                 () -> SqliteAticDatasetGraph.createURNForResource(),
                                 datasetGraph, ictx));
@@ -1628,7 +1764,10 @@ public class AticRoutes {
         String messageText = body.getString("message");
 
         Session session = datasetGraph.getAgentSessionManager().getSession(sessionId, agentUsername, ictx);
-        if (session == null) { ctx.status(404).json(Map.of("error", "Session not found")); return; }
+        if (session == null) {
+            ctx.status(404).json(Map.of("error", "Session not found"));
+            return;
+        }
 
         User principal = Txn.calculateRead(datasetGraph, () -> datasetGraph.getUser(ictx.getUserId(), ictx));
         Message msg = Message.plainText(principal, messageText);
@@ -1643,7 +1782,10 @@ public class AticRoutes {
         String sessionId = ctx.pathParam("sessionId");
 
         Session session = datasetGraph.getAgentSessionManager().getSession(sessionId, agentUsername, ictx);
-        if (session == null) { client.close(); return; }
+        if (session == null) {
+            client.close();
+            return;
+        }
 
         for (Message m : session.getMessages()) {
             client.sendEvent("message", new JSONObject(messageToMap(m)).toString());
@@ -1653,23 +1795,34 @@ public class AticRoutes {
         }
 
         SessionListener listener = new SessionListener() {
-            @Override public void onMessage(Session session, Message message) {
+            @Override
+            public void onMessage(Session session, Message message) {
                 client.sendEvent("message", new JSONObject(messageToMap(message)).toString());
             }
-            @Override public void onMessageProcessingStarted(Session session, Message message) {
+
+            @Override
+            public void onMessageProcessingStarted(Session session, Message message) {
                 client.sendEvent("started", new JSONObject(messageToMap(message)).toString());
             }
-            @Override public void onMessageProcessingFinished(Session session, Message message) {
+
+            @Override
+            public void onMessageProcessingFinished(Session session, Message message) {
                 client.sendEvent("finished", new JSONObject(messageToMap(message)).toString());
             }
-            @Override public void onLog(Session session, LogRecord record) {
+
+            @Override
+            public void onLog(Session session, LogRecord record) {
                 client.sendEvent("log", logRecordToJson(record).toString());
             }
-            @Override public void onError(Session session, Throwable error) {
+
+            @Override
+            public void onError(Session session, Throwable error) {
                 client.sendEvent("error", new JSONObject().put("message", error.getMessage())
                         .put("stacktrace", ExceptionUtils.getStackTrace(error)).toString());
             }
-            @Override public void onClosed(Session session) {
+
+            @Override
+            public void onClosed(Session session) {
                 client.sendEvent("closed", session.getSessionId());
                 client.close();
             }
@@ -1695,7 +1848,9 @@ public class AticRoutes {
 
         if (record.getParameters() != null) {
             JSONArray params = new JSONArray();
-            for (Object parameter : record.getParameters()) params.put(parameter);
+            for (Object parameter : record.getParameters()) {
+                params.put(parameter);
+            }
             json.put("parameters", params);
         }
 
@@ -1731,7 +1886,10 @@ public class AticRoutes {
         String agentUsername = ctx.pathParam("agentUsername");
         String sessionId = ctx.pathParam("sessionId");
         Session session = datasetGraph.getAgentSessionManager().getSession(sessionId, agentUsername, ictx);
-        if (session == null) { ctx.status(404).json(Map.of("error", "Session not found")); return; }
+        if (session == null) {
+            ctx.status(404).json(Map.of("error", "Session not found"));
+            return;
+        }
         ctx.json(sessionToMap(session));
     }
 
@@ -1745,7 +1903,9 @@ public class AticRoutes {
 
     private Map<String, Object> sessionToMap(Session session) {
         List<Map<String, Object>> messages = new ArrayList<>();
-        for (Message m : session.getMessages()) messages.add(messageToMap(m));
+        for (Message m : session.getMessages()) {
+            messages.add(messageToMap(m));
+        }
         return Map.of(
                 "sessionId", session.getSessionId(),
                 "agentUsername", session.getAgent().getUsername(),
@@ -1764,7 +1924,10 @@ public class AticRoutes {
         String sessionId = ctx.pathParam("sessionId");
         String title = ctx.body();
         Session session = datasetGraph.getAgentSessionManager().getSession(sessionId, agentUsername, ictx);
-        if (session == null) { ctx.status(404).json(Map.of("error", "Session not found")); return; }
+        if (session == null) {
+            ctx.status(404).json(Map.of("error", "Session not found"));
+            return;
+        }
         session.setTitle(title);
         ctx.json(Map.of("success", true));
     }
@@ -1797,7 +1960,10 @@ public class AticRoutes {
             }
         });
 
-        if (settings == null) { ctx.status(404).json(Map.of("error", "Fragment settings not found")); return; }
+        if (settings == null) {
+            ctx.status(404).json(Map.of("error", "Fragment settings not found"));
+            return;
+        }
         ctx.json(settings.toJson().toMap());
     }
 
@@ -1805,7 +1971,9 @@ public class AticRoutes {
         InvocationContext ictx = fromJavalinContext(ctx);
         List<FragmentSettingsEntry> entries = datasetGraph.calculateRead(() -> datasetGraph.getFragmentStorage().loadAll(ictx));
         JSONArray array = new JSONArray();
-        for (FragmentSettingsEntry entry : entries) array.put(entry.toJson());
+        for (FragmentSettingsEntry entry : entries) {
+            array.put(entry.toJson());
+        }
         ctx.json(Map.of("fragmentSettings", array.toList()));
     }
 
@@ -1873,8 +2041,11 @@ public class AticRoutes {
     private void postVueComponent(Context ctx) {
         InvocationContext ictx = fromJavalinContext(ctx);
         JSONObject json;
-        try { json = JSONUtils.parseOrdered(ctx.body()); }
-        catch (Exception ex) { throw new BadRequestResponse("Invalid JSON request body"); }
+        try {
+            json = JSONUtils.parseOrdered(ctx.body());
+        } catch (Exception ex) {
+            throw new BadRequestResponse("Invalid JSON request body");
+        }
 
         VueComponent component;
         try {
@@ -1885,8 +2056,11 @@ public class AticRoutes {
             if (!(json.opt("bridges") instanceof JSONArray)) {
                 throw new BadRequestResponse("'bridges' must be a JSON array");
             }
-        } catch (BadRequestResponse ex) { throw ex; }
-        catch (Exception ex) { throw new BadRequestResponse("Invalid Vue component JSON"); }
+        } catch (BadRequestResponse ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new BadRequestResponse("Invalid Vue component JSON");
+        }
 
         datasetGraph.executeWrite(() -> datasetGraph.getVueComponentStorage().save(component, ictx));
         ctx.status(201).json(component.toJson().toString(4));
@@ -1896,23 +2070,35 @@ public class AticRoutes {
         String path = ctx.queryParam("path");
         String name = ctx.queryParam("name");
 
-        if (name != null && path == null) throw new BadRequestResponse("'path' is required when 'name' is provided");
-        if (path != null && path.isBlank()) throw new BadRequestResponse("'path' must not be blank");
-        if (name != null && name.isBlank()) throw new BadRequestResponse("'name' must not be blank");
+        if (name != null && path == null) {
+            throw new BadRequestResponse("'path' is required when 'name' is provided");
+        }
+        if (path != null && path.isBlank()) {
+            throw new BadRequestResponse("'path' must not be blank");
+        }
+        if (name != null && name.isBlank()) {
+            throw new BadRequestResponse("'name' must not be blank");
+        }
 
         if (path != null && name != null) {
             VueComponent component = datasetGraph.calculateRead(() -> datasetGraph.getVueComponentStorage().load(path, name));
-            if (component == null) throw new NotFoundResponse("Vue component not found");
+            if (component == null) {
+                throw new NotFoundResponse("Vue component not found");
+            }
             ctx.json(component.toJson().toString(4));
         } else if (path != null) {
             List<VueComponent> components = datasetGraph.calculateRead(() -> datasetGraph.getVueComponentStorage().loadByPath(path));
             JSONArray result = new JSONArray();
-            for (VueComponent component : components) result.put(component.toJson());
+            for (VueComponent component : components) {
+                result.put(component.toJson());
+            }
             ctx.json(result.toString(4));
         } else {
             List<VueComponent> components = datasetGraph.calculateRead(() -> datasetGraph.getVueComponentStorage().loadAll());
             JSONArray result = new JSONArray();
-            for (VueComponent component : components) result.put(component.toJson());
+            for (VueComponent component : components) {
+                result.put(component.toJson());
+            }
             ctx.json(result.toString(4));
         }
     }
@@ -1925,7 +2111,9 @@ public class AticRoutes {
         }
 
         VueComponent existing = datasetGraph.calculateRead(() -> datasetGraph.getVueComponentStorage().load(path, name));
-        if (existing == null) throw new NotFoundResponse("Vue component not found");
+        if (existing == null) {
+            throw new NotFoundResponse("Vue component not found");
+        }
 
         datasetGraph.executeWrite(() -> datasetGraph.getVueComponentStorage().delete(path, name));
         ctx.status(204);
@@ -1934,28 +2122,43 @@ public class AticRoutes {
     private void getVueSandbox(Context ctx) {
         String prefix = "/vue-sandbox/";
         String requestPath = ctx.path();
-        if (!requestPath.startsWith(prefix)) { ctx.status(404); return; }
+        if (!requestPath.startsWith(prefix)) {
+            ctx.status(404);
+            return;
+        }
 
         String relativePath = requestPath.substring(prefix.length());
         int lastDot = relativePath.lastIndexOf('.');
-        if (lastDot < 0) { ctx.status(404); return; }
+        if (lastDot < 0) {
+            ctx.status(404);
+            return;
+        }
 
         String format = relativePath.substring(lastDot + 1);
-        if (!format.equals("html") && !format.equals("js")) { ctx.status(404); return; }
+        if (!format.equals("html") && !format.equals("js")) {
+            ctx.status(404);
+            return;
+        }
 
         relativePath = relativePath.substring(0, lastDot);
         int lastSlash = relativePath.lastIndexOf('/');
         String path = lastSlash >= 0 ? relativePath.substring(0, lastSlash) : "";
         String name = lastSlash >= 0 ? relativePath.substring(lastSlash + 1) : relativePath;
 
-        if (name.isBlank()) { ctx.status(404); return; }
+        if (name.isBlank()) {
+            ctx.status(404);
+            return;
+        }
         String finalPath = path.isBlank() ? "/" : "/" + path;
 
-        String content = datasetGraph.calculateRead(() ->
-                datasetGraph.getVueComponentStorage().loadAs(finalPath, name, "/app/", "/vue-sandbox/", format));
+        String content = datasetGraph.calculateRead(()
+                -> datasetGraph.getVueComponentStorage().loadAs(finalPath, name, "/app/", "/vue-sandbox/", format));
 
-        if ("html".equals(format)) ctx.contentType("text/html; charset=utf-8");
-        else ctx.contentType("application/javascript; charset=utf-8");
+        if ("html".equals(format)) {
+            ctx.contentType("text/html; charset=utf-8");
+        } else {
+            ctx.contentType("application/javascript; charset=utf-8");
+        }
         ctx.result(content);
     }
 
@@ -1986,7 +2189,6 @@ public class AticRoutes {
     // ==============================
     // Authentication Handlers
     // ==============================
-
     private void postRegister(Context ctx) {
         String firstname = ctx.formParam("firstname");
         String lastname = ctx.formParam("lastname");
@@ -2001,8 +2203,11 @@ public class AticRoutes {
 
         try {
             User user = Txn.calculateRead(datasetGraph, () -> {
-                try { return datasetGraph.getUser(username, InvocationContext.EMPTY); }
-                catch (IllegalStateException e) { return null; }
+                try {
+                    return datasetGraph.getUser(username, InvocationContext.EMPTY);
+                } catch (IllegalStateException e) {
+                    return null;
+                }
             });
 
             if (user != null) {
@@ -2010,8 +2215,8 @@ public class AticRoutes {
                 return;
             }
 
-            String generatedPassword = Txn.calculateWrite(datasetGraph, () ->
-                    datasetGraph.addUser(firstname, lastname, email, username, InvocationContext.EMPTY));
+            String generatedPassword = Txn.calculateWrite(datasetGraph, ()
+                    -> datasetGraph.addUser(firstname, lastname, email, username, InvocationContext.EMPTY));
 
             ctx.status(201).json(Map.of("success", true, "username", username, "generatedPassword", generatedPassword));
 
@@ -2024,24 +2229,24 @@ public class AticRoutes {
     private void postToken(Context ctx) {
         String username = ctx.formParam("username");
         String password = ctx.formParam("password");
-        LOGGER.info(() -> "Login attempt (password): username=" + username);
+        logger.info(() -> "Login attempt (password): username=" + username);
 
         User user;
         try {
             user = Txn.calculateRead(datasetGraph, () -> datasetGraph.getUser(username, InvocationContext.EMPTY));
         } catch (IllegalStateException ex) {
-            LOGGER.warning(() -> "Login failed (password): username=" + username + " reason=User not found");
+            logger.warning(() -> "Login failed (password): username=" + username + " reason=User not found");
             ctx.status(401).json(Map.of("successful", false));
             return;
         }
 
         if (!BCrypt.checkpw(password, user.getHashedPassword())) {
-            LOGGER.warning(() -> "Login failed (password): username=" + username + " reason=Wrong password");
+            logger.warning(() -> "Login failed (password): username=" + username + " reason=Wrong password");
             ctx.status(401).json(Map.of("successful", false));
             return;
         }
 
-        LOGGER.info(() -> "Login successful (password): username=" + username);
+        logger.info(() -> "Login successful (password): username=" + username);
         giveToken(user, ctx);
     }
 
@@ -2056,8 +2261,8 @@ public class AticRoutes {
 
     private void getAuthMe(Context ctx) {
         InvocationContext ictx = fromJavalinContext(ctx);
-        User user = Txn.calculateRead(datasetGraph, () ->
-                datasetGraph.getUser(ctx.attribute("user.username"), ictx));
+        User user = Txn.calculateRead(datasetGraph, ()
+                -> datasetGraph.getUser(ctx.attribute("user.username"), ictx));
         ctx.json(user.toMap());
     }
 
@@ -2084,7 +2289,7 @@ public class AticRoutes {
 
     private void postSwitchUser(Context ctx) {
         String username = ctx.pathParam("username");
-        LOGGER.info(() -> "Switch user attempt: target=" + username);
+        logger.info(() -> "Switch user attempt: target=" + username);
 
         String token = getToken(ctx);
 
@@ -2100,15 +2305,15 @@ public class AticRoutes {
                     try {
                         user = Txn.calculateRead(datasetGraph, () -> datasetGraph.getUser(username, InvocationContext.EMPTY));
                     } catch (IllegalStateException ex) {
-                        LOGGER.warning(() -> "Switch user failed: target=" + username + " reason=Admin user not found");
+                        logger.warning(() -> "Switch user failed: target=" + username + " reason=Admin user not found");
                         ctx.status(401).json(Map.of("successful", false));
                         return;
                     }
-                    LOGGER.info(() -> "Switch user successful: target=" + username + " method=admin_secret");
+                    logger.info(() -> "Switch user successful: target=" + username + " method=admin_secret");
                     giveToken(user, ctx);
                     return;
                 } else {
-                    LOGGER.warning(() -> "Switch user failed: target=" + username + " method=admin_secret reason=Wrong secret");
+                    logger.warning(() -> "Switch user failed: target=" + username + " method=admin_secret reason=Wrong secret");
                     ctx.status(401).json(Map.of("successful", false));
                     return;
                 }
@@ -2126,18 +2331,18 @@ public class AticRoutes {
                     try {
                         user = Txn.calculateRead(datasetGraph, () -> datasetGraph.getUser(username, InvocationContext.EMPTY));
                     } catch (IllegalStateException ex) {
-                        LOGGER.warning(() -> "Switch user failed: target=" + username + " method=admin_jwt reason=User not found");
+                        logger.warning(() -> "Switch user failed: target=" + username + " method=admin_jwt reason=User not found");
                         ctx.status(401).json(Map.of("successful", false));
                         return;
                     }
-                    LOGGER.info(() -> "Switch user successful: target=" + username + " method=admin_jwt");
+                    logger.info(() -> "Switch user successful: target=" + username + " method=admin_jwt");
                     giveToken(user, ctx);
                 } else {
-                    LOGGER.warning(() -> "Switch user failed: target=" + username + " method=admin_jwt reason=Not admin (user=" + un + ")");
+                    logger.warning(() -> "Switch user failed: target=" + username + " method=admin_jwt reason=Not admin (user=" + un + ")");
                     throw new UnauthorizedResponse("Unauthorized: admin required");
                 }
             } catch (JWTVerificationException e) {
-                LOGGER.warning(() -> "Switch user failed: target=" + username + " method=admin_jwt reason=Invalid token: " + e.getMessage());
+                logger.warning(() -> "Switch user failed: target=" + username + " method=admin_jwt reason=Invalid token: " + e.getMessage());
                 throw new UnauthorizedResponse("Unauthorized: " + e.getMessage());
             }
         }
@@ -2157,9 +2362,10 @@ public class AticRoutes {
     // ==============================
     // Authorization Middleware
     // ==============================
-
     private void authorizationMiddleware(Context ctx) {
-        if (ctx.method() == HandlerType.OPTIONS) return;
+        if (ctx.method() == HandlerType.OPTIONS) {
+            return;
+        }
 
         String path = ctx.path();
         if (path.equals("/") || path.equals("/about") || path.equals("/favicon.ico")
