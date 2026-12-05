@@ -64,6 +64,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -84,6 +85,7 @@ import org.apache.jena.query.ReadWrite;
 import org.apache.jena.query.ResultSet;
 import org.apache.jena.query.ResultSetFormatter;
 import org.apache.jena.query.TxnType;
+import org.apache.jena.query.QueryCancelledException;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdfpatch.RDFPatch;
 import org.apache.jena.rdfpatch.RDFPatchOps;
@@ -128,6 +130,12 @@ public class AticRoutes {
     private final SqliteAticDatasetGraph datasetGraph;
     private final AticConfig config;
     private MoleculeEndpoint moleculeEndpoint;
+
+    /** Tracks running SPARQL queries by their unique ID for abort support. */
+    private final ConcurrentHashMap<String, QueryExecution> runningQueries = new ConcurrentHashMap<>();
+
+    /** Tracks query IDs that were explicitly aborted by the user (not timeout). */
+    private final ConcurrentHashMap<String, Boolean> explicitlyAborted = new ConcurrentHashMap<>();
 
     /**
      * Creates a new AticRoutes instance with the given dependencies.
@@ -191,6 +199,8 @@ public class AticRoutes {
         // SPARQL endpoint (supports GET + POST)
         routes.get("/sparql", this::handleSparql);
         routes.post("/sparql", this::handleSparql);
+        // SPARQL abort endpoint
+        routes.post("/sparql:abort", this::handleSparqlAbort);
         // SPARQL update endpoint
         routes.post("/update", this::handleSparqlUpdate);
 
@@ -864,9 +874,26 @@ public class AticRoutes {
             timeout = config.sparqlTimeout;
         }
 
+        String queryId = ctx.header(AticHeaders.QUERY_ID);
+
+        // Test-only: if a _test_queryId parameter is provided, use it as the
+        // query ID so the caller knows the exact ID before the query starts.
+        String testQueryId = ctx.formParam("_test_queryId");
+        if (testQueryId != null && !testQueryId.trim().isEmpty()) {
+            queryId = testQueryId.trim();
+        } else if (queryId == null || queryId.trim().isEmpty()) {
+            queryId = UUID.randomUUID().toString();
+        }
+
         datasetGraph.begin(TxnType.READ);
-        try (QueryExecution qExec = QueryExecutionFactory.create(queryObj, dataset)) {
+        QueryExecution qExec = null;
+        try {
+            qExec = QueryExecutionFactory.create(queryObj, dataset);
             qExec.getContext().set(ARQ.queryTimeout, timeout);
+
+            // Register for abort support
+            runningQueries.put(queryId, qExec);
+            ctx.header(AticHeaders.QUERY_ID, queryId);
 
             if (queryObj.isSelectType()) {
                 ResultSet rs = qExec.execSelect();
@@ -912,12 +939,59 @@ public class AticRoutes {
             } else {
                 ctx.status(400).result("Unsupported SPARQL query type");
             }
+        } catch (QueryCancelledException e) {
+            // Distinguish explicit abort (409) from timeout (408) via tracking set
+            boolean wasExplicitlyAborted = explicitlyAborted.remove(queryId) != null;
+            if (wasExplicitlyAborted) {
+                logger.fine("Query " + queryId + " explicitly aborted by user");
+                ctx.status(409).contentType("application/json")
+                    .result(new JSONObject().put("error", "Query was aborted").toString());
+            } else {
+                logger.fine("Query " + queryId + " timed out");
+                ctx.status(408).contentType("application/json")
+                    .result(new JSONObject().put("error", "Query timed out after " + timeout + " seconds").toString());
+            }
         } catch (PermissionDeniedException e) {
             ctx.status(HttpStatus.FORBIDDEN).result(e.getMessage());
         } catch (Exception e) {
             ctx.status(500).result("SPARQL execution error:\n" + e.getMessage() + "\n\n" + ExceptionUtils.getStackTrace(e));
         } finally {
+            if (qExec != null) {
+                runningQueries.remove(queryId);
+                qExec.close();
+            }
             datasetGraph.end();
+        }
+    }
+
+    // ---------- sparql abort ----------
+    /**
+     * Abort a running SPARQL query by its ID.
+     * Expects form param {@code queryId} with the UUID of the query to abort.
+     */
+    private void handleSparqlAbort(Context ctx) {
+        String queryId = ctx.formParam("queryId");
+        if (queryId == null || queryId.trim().isEmpty()) {
+            ctx.status(400).result("Missing queryId");
+            return;
+        }
+
+        QueryExecution qExec = runningQueries.remove(queryId);
+        if (qExec == null) {
+            ctx.status(404).result("Query not found or already completed: " + queryId);
+            return;
+        }
+
+        // Mark as explicitly aborted so the query thread can distinguish from timeout
+        explicitlyAborted.put(queryId, Boolean.TRUE);
+
+        try {
+            qExec.abort();
+            ctx.contentType("application/json")
+                .result(new JSONObject().put("message", "Query aborted: " + queryId).toString());
+        } catch (Exception e) {
+            logger.warning("Failed to abort query " + queryId + ": " + e.getMessage());
+            ctx.status(500).result("Abort failed: " + e.getMessage());
         }
     }
 
@@ -950,13 +1024,19 @@ public class AticRoutes {
         try {
             UpdateRequest request = UpdateFactory.create(updateString);
             UpdateExecution updateExecution = UpdateExecutionFactory.create(request, dataset);
-            updateExecution.getContext().set(ARQ.queryTimeout, timeout);
+            updateExecution.getContext().set(ARQ.updateTimeout, timeout);
             updateExecution.execute();
             datasetGraph.commit();
             ctx.status(204);
         } catch (PermissionDeniedException e) {
             ctx.status(HttpStatus.FORBIDDEN).result(e.getMessage());
             datasetGraph.abort();
+        } catch (QueryCancelledException e) {
+            // Update queries aren't tracked for abort; treat cancellation as timeout
+            logger.fine("Update query cancelled: " + e.getMessage());
+            datasetGraph.abort();
+            ctx.status(408).contentType("application/json")
+                .result(new JSONObject().put("error", "Update query timed out after " + timeout + " seconds").toString());
         } catch (Exception e) {
             datasetGraph.abort();
             ctx.status(500).result("SPARQL update error:\n" + e.getMessage());
