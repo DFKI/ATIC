@@ -65,6 +65,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -78,14 +79,13 @@ import org.apache.jena.query.ARQ;
 import org.apache.jena.query.Dataset;
 import org.apache.jena.query.DatasetFactory;
 import org.apache.jena.query.Query;
+import org.apache.jena.query.QueryCancelledException;
 import org.apache.jena.query.QueryExecution;
-import org.apache.jena.query.QueryExecutionFactory;
 import org.apache.jena.query.QueryFactory;
 import org.apache.jena.query.ReadWrite;
 import org.apache.jena.query.ResultSet;
 import org.apache.jena.query.ResultSetFormatter;
 import org.apache.jena.query.TxnType;
-import org.apache.jena.query.QueryCancelledException;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdfpatch.RDFPatch;
 import org.apache.jena.rdfpatch.RDFPatchOps;
@@ -888,8 +888,15 @@ public class AticRoutes {
         datasetGraph.begin(TxnType.READ);
         QueryExecution qExec = null;
         try {
-            qExec = QueryExecutionFactory.create(queryObj, dataset);
-            qExec.getContext().set(ARQ.queryTimeout, timeout);
+            qExec = QueryExecution.dataset(dataset)
+                    .query(queryObj)
+                    .initialTimeout(timeout, TimeUnit.MILLISECONDS)
+                    .overallTimeout(timeout, TimeUnit.MILLISECONDS)
+                    .build();
+
+            /*logger.fine("SPARQL query timeout: "
+                    + qExec.getTimeout1() + " / "
+                    + qExec.getTimeout2() + " ms");*/
 
             // Register for abort support
             runningQueries.put(queryId, qExec);
