@@ -37,6 +37,7 @@ Tokens are obtained by logging in at `/auth/token`.
 |--------|------|-------------|
 | `GET` | `/sparql` | Execute SPARQL query (query param) |
 | `POST` | `/sparql` | Execute SPARQL query (body) |
+| `POST` | `/sparql:abort` | Abort a running query (`queryId` form param) |
 | `POST` | `/update` | Execute SPARQL Update |
 
 ### Graph Management
@@ -150,9 +151,9 @@ Tokens are obtained by logging in at `/auth/token`.
 
 ## Response Formats
 
-- **JSON** — Most REST endpoints return JSON
-- **JSON-LD** — SPARQL results, Bridge, and Molecule endpoint return JSON-LD
-- **RDF** — Upload accepts Turtle, N-Triples, RDF/XML, JSON-LD, N-Quads
+- **JSON** — Bridge (JSON Template), Vue components, configuration, agent sessions
+- **JSON-LD** — SPARQL results, Config-Driven CRUD endpoints, Molecule endpoint
+- **text/plain** — Bridge (JSON Template) write operations return RDF Patch format
 
 ## Error Responses
 
@@ -168,4 +169,6 @@ Common status codes:
 - `401` — Unauthorized (missing or invalid token)
 - `403` — Forbidden (insufficient permissions)
 - `404` — Not found
+- `408` — Request timeout (SPARQL query exceeded configured timeout)
+- `409` — Conflict (SPARQL query was explicitly aborted via `/sparql:abort`)
 - `500` — Internal server error

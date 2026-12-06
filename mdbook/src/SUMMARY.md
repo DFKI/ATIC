@@ -10,7 +10,8 @@
 - [Services](./services.md)
     - [SPARQL](./services/sparql.md)
     - [Invex](./services/invex.md)
-    - [Bridge](./services/bridge.md)
+    - [RDF-JSON Bridge](./services/rdf-json-bridge.md)
+    - [Config-Driven CRUD](./services/config-driven-crud.md)
     - [Blob](./services/blob.md)
     - [Vue Components](./services/vue-components.md)
 
