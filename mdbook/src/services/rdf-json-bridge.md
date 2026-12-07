@@ -10,7 +10,7 @@ The Bridge is accessible at the `/bridge` endpoint and supports all HTTP methods
 
 Every request carries a JSON template that describes what SPARQL query to build and how to shape the output. For write operations, the request body contains both the template and the data to write. The Bridge:
 
-1. Parses the template to extract prefixes, WHERE patterns, and mapping rules
+1. Parses the template to extract prefixes, WHERE patterns, OPTIONAL blocks, and mapping rules
 2. Resolves variable bindings from `?key=value` query parameters and `$default` bindings
 3. Builds and executes SPARQL queries against the RDF dataset
 4. Maps result sets to JSON objects according to the `$map` definition
@@ -164,6 +164,7 @@ Templates can define method-specific patterns using `$post`, `$put`, `$patch`, a
 | `$type` | `"array"` \| `"object"` | Output shape (see Reading Response section) |
 | `$map` | object \| string | Maps SPARQL variables to JSON properties |
 | `$where` | array of strings | SPARQL WHERE clause graph patterns |
+| `$optional` | array of strings or nested arrays | SPARQL OPTIONAL block graph patterns (see Optional Blocks section) |
 | `$post` | array of strings | SPARQL graph patterns for POST mutations |
 | `$put` | array of strings | SPARQL graph patterns for PUT mutations |
 | `$patch` | array of strings | SPARQL graph patterns for PATCH mutations |
@@ -244,7 +245,63 @@ Append a modifier after `$` to transform values:
 | `$trim` | — | Trim whitespace |
 | `$capitalize` | — | Capitalize first letter |
 
-### CURIE-Based Property Access
+### Optional Blocks
+
+Use `$optional` to add `OPTIONAL { ... }` blocks to the generated SPARQL query. Each entry in the array wraps its content in a separate `OPTIONAL` block.
+
+#### Simple Patterns
+
+A single pattern string creates one `OPTIONAL` block:
+
+```json
+{
+  "$map": {
+    "@id": "?person",
+    "name": "?name",
+    "title": "?title"
+  },
+  "$where": [ "?person a foaf:Person ; foaf:name ?name" ],
+  "$optional": [ "?person foaf:title ?title" ],
+  "@context": { "foaf": "http://xmlns.com/foaf/0.1/" }
+}
+```
+
+This produces:
+
+```sparql
+SELECT ?person ?name ?title
+WHERE {
+  ?person a foaf:Person ;
+          foaf:name ?name .
+  OPTIONAL { ?person foaf:title ?title . }
+}
+```
+
+Variables from `$optional` patterns that are listed in `$map` appear in the SELECT clause. If an optional pattern does not match, the corresponding JSON property is `null`.
+
+#### Nested Arrays — Multiple Patterns in One OPTIONAL
+
+To group multiple patterns into a single `OPTIONAL` block, use a nested JSON array:
+
+```json
+{
+  "$optional": [
+    ["?person foaf:title ?title"],
+    ["?person schema:jobTitle ?job", "?person schema:department ?dept"],
+    "?person foaf:mbox ?email"
+  ]
+}
+```
+
+This produces:
+
+```sparql
+OPTIONAL { ?person foaf:title ?title . }
+OPTIONAL { ?person schema:jobTitle ?job . ?person schema:department ?dept . }
+OPTIONAL { ?person foaf:mbox ?email . }
+```
+
+This is useful when patterns are logically related and should all be optional together — if one triple is missing, the rest of the patterns in the same `OPTIONAL` block also won't match.
 
 Use the `$` prefix followed by a CURIE to access a specific RDF property of the current resource:
 
