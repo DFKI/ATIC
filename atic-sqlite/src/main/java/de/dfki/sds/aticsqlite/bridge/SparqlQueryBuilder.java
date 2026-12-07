@@ -74,6 +74,11 @@ public class SparqlQueryBuilder {
                 ctx
         );
 
+        appendOptional(
+                sparql,
+                template
+        );
+
         appendFilters(
                 sparql,
                 template
@@ -142,17 +147,33 @@ public class SparqlQueryBuilder {
         JSONObject map
                 = template.optJSONObject("$map");
 
-        if (map == null) {
-            return "*";
-        }
-
         Set<String> vars
                 = new LinkedHashSet<>();
 
-        collectVariables(
-                map,
-                vars
-        );
+        if (map != null) {
+            collectVariables(
+                    map,
+                    vars
+            );
+        } else if (template.has("$map")
+                && template.get("$map") instanceof String mapStr
+                && mapStr.startsWith("?")) {
+            String varName = mapStr;
+            int idx = varName.indexOf('$');
+            if (idx >= 0) {
+                varName = varName.substring(0, idx);
+            }
+            vars.add(varName);
+        }
+
+        // Collect variables from $optional patterns
+        JSONArray optional = template.optJSONArray("$optional");
+        if (optional != null) {
+            collectVariables(
+                    optional,
+                    vars
+            );
+        }
 
         if (vars.isEmpty()) {
             return "*";
@@ -221,6 +242,40 @@ public class SparqlQueryBuilder {
                         obj,
                         vars
                 );
+            }
+
+            if (item instanceof String pattern) {
+
+                extractVariablesFromPattern(
+                        pattern,
+                        vars
+                );
+            }
+        }
+    }
+
+    private void extractVariablesFromPattern(
+            String pattern,
+            Set<String> vars
+    ) {
+
+        String[] tokens = pattern.split("\\s+");
+
+        for (String token : tokens) {
+
+            if (token.startsWith("?")) {
+
+                String varName = token;
+
+                /*
+                 * Strip modifiers (e.g. ?name$upper)
+                 */
+                int idx = varName.indexOf('$');
+                if (idx >= 0) {
+                    varName = varName.substring(0, idx);
+                }
+
+                vars.add(varName);
             }
         }
     }
@@ -312,6 +367,56 @@ public class SparqlQueryBuilder {
                             .formatted(variable, variable, variable, locale.getLanguage())
                 );
             }
+        }
+    }
+
+    private void appendOptional(
+            StringBuilder sparql,
+            JSONObject template
+    ) {
+
+        JSONArray optional = template.optJSONArray("$optional");
+
+        if (optional == null) {
+            return;
+        }
+
+        for (int i = 0; i < optional.length(); i++) {
+
+            Object item = optional.get(i);
+
+            sparql.append("  OPTIONAL {");
+
+            if (item instanceof String pattern) {
+
+                sparql.append(" ")
+                        .append(pattern);
+
+                if (!pattern.trim().endsWith(".")) {
+                    sparql.append(" .");
+                }
+
+            } else if (item instanceof JSONArray patternList) {
+
+                for (int j = 0; j < patternList.length(); j++) {
+
+                    String pattern = patternList.getString(j);
+                    sparql.append(" ")
+                            .append(pattern);
+
+                    if (!pattern.trim().endsWith(".")) {
+                        if (j < patternList.length() - 1) {
+                            sparql.append(" .");
+                        } else {
+                            sparql.append(" .");
+                        }
+                    } else if (j < patternList.length() - 1) {
+                        sparql.append(" .");
+                    }
+                }
+            }
+
+            sparql.append(" }\n");
         }
     }
 

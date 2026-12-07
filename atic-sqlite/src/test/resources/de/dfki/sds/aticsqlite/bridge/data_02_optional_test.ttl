@@ -1,0 +1,14 @@
+
+@prefix ex: <https://example.org/id/> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix schema: <https://schema.org/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:alice-smith
+    a schema:Person ;
+    foaf:name "Alice Smith" ;
+    schema:jobTitle "Data Scientist" .
+
+ex:bob-johnson
+    a schema:Person ;
+    foaf:name "Bob Johnson" .
