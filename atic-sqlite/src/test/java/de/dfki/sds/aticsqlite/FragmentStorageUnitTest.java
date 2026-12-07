@@ -6,16 +6,22 @@ import de.dfki.sds.atic.jenatic.Fragment;
 import de.dfki.sds.atic.jenatic.FragmentSettings;
 import de.dfki.sds.atic.jenatic.FragmentSettings.FragmentProperty;
 import de.dfki.sds.atic.jenatic.InvocationContext;
+import io.json.compare.CompareMode;
+import io.json.compare.JSONCompare;
 import java.io.StringReader;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.vocabulary.SchemaDO;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -676,5 +682,245 @@ public class FragmentStorageUnitTest {
                 "http://example.org/images/class-b.png",
                 fragments.get(0).getIcon().getURI()
         );
+    }
+
+    @Test
+    public void buildFragmentsMultivaluedPropertyTest() {
+        User adminUser = dataset.calculateRead(()
+                -> dataset.getUser(
+                        UserGroupManagement.ADMIN_USERNAME,
+                        InvocationContext.EMPTY
+                )
+        );
+
+        InvocationContext ctx = new InvocationContext.Builder()
+                .fromUser(adminUser)
+                .build();
+
+        ctx.transferContext(dataset.getContext());
+
+        // ex:alice has multiple ex:tag values
+        String ttl = """
+            @prefix ex: <http://example.org/> .
+            @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+            @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+            ex:alice
+                rdf:type ex:Person ;
+                rdfs:label "Alice"@en ;
+                ex:tag "developer" ;
+                ex:tag "admin" ;
+                ex:tag "user" .
+            """;
+
+        dataset.executeWrite(()
+                -> RDFDataMgr.read(
+                        dataset,
+                        new StringReader(ttl),
+                        null,
+                        Lang.TURTLE
+                )
+        );
+
+        // Multivalued tags property
+        FragmentSettings settings = FragmentSettings.builder()
+                .addProperty(new FragmentProperty(
+                        "tags",
+                        List.of(NodeFactory.createURI(EX + "tag")),
+                        false,
+                        false,
+                        true
+                ))
+                .build();
+
+        dataset.executeWrite(()
+                -> fragmentStorage.save(settings, ctx)
+        );
+
+        List<Fragment> fragments = dataset.calculateRead(()
+                -> fragmentStorage.buildFragments(
+                        List.of(NodeFactory.createURI(EX + "alice")),
+                        ctx
+                )
+        );
+
+        assertEquals(1, fragments.size());
+
+        Fragment fragment = fragments.get(0);
+
+        // Verify toJsonFragment returns a JSONArray for the multivalued property
+        JSONObject json = fragment.toJsonFragment(Locale.ENGLISH);
+        assertTrue(json.has("tags"));
+        JSONArray tagsArray = json.getJSONArray("tags");
+        assertEquals(3, tagsArray.length());
+
+        // Verify all three values are present
+        boolean foundDeveloper = false, foundAdmin = false, foundUser = false;
+        for (int i = 0; i < tagsArray.length(); i++) {
+            JSONObject tag = tagsArray.getJSONObject(i);
+            String value = tag.getString("@value");
+            if ("developer".equals(value)) foundDeveloper = true;
+            if ("admin".equals(value)) foundAdmin = true;
+            if ("user".equals(value)) foundUser = true;
+        }
+        assertTrue(foundDeveloper, "Should contain 'developer' tag");
+        assertTrue(foundAdmin, "Should contain 'admin' tag");
+        assertTrue(foundUser, "Should contain 'user' tag");
+
+        // Verify context entry for multivalued property
+        assertTrue(json.has("@context"));
+        JSONObject context = json.getJSONObject("@context");
+        assertTrue(context.has("tags"));
+        assertEquals(EX + "tag", context.getJSONObject("tags").getString("@id"));
+    }
+
+    @Test
+    public void buildFragmentsNonMultivaluedStaysSingleValueTest() {
+        User adminUser = dataset.calculateRead(()
+                -> dataset.getUser(
+                        UserGroupManagement.ADMIN_USERNAME,
+                        InvocationContext.EMPTY
+                )
+        );
+
+        InvocationContext ctx = new InvocationContext.Builder()
+                .fromUser(adminUser)
+                .build();
+
+        ctx.transferContext(dataset.getContext());
+
+        // ex:bob has multiple rdfs:label values (different languages)
+        String ttl = """
+            @prefix ex: <http://example.org/> .
+            @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+            @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+            ex:bob
+                rdf:type ex:Person ;
+                rdfs:label "Bob"@en , "Bob"@de .
+            """;
+
+        dataset.executeWrite(()
+                -> RDFDataMgr.read(
+                        dataset,
+                        new StringReader(ttl),
+                        null,
+                        Lang.TURTLE
+                )
+        );
+
+        // Non-multivalued label property (single value only)
+        FragmentSettings settings = FragmentSettings.builder()
+                .addProperty(new FragmentProperty(
+                        "label",
+                        List.of(NodeFactory.createURI("http://www.w3.org/2000/01/rdf-schema#label")),
+                        true,
+                        false
+                ))
+                .build();
+
+        dataset.executeWrite(()
+                -> fragmentStorage.save(settings, ctx)
+        );
+
+        List<Fragment> fragments = dataset.calculateRead(()
+                -> fragmentStorage.buildFragments(
+                        List.of(NodeFactory.createURI(EX + "bob")),
+                        ctx
+                )
+        );
+
+        assertEquals(1, fragments.size());
+
+        Fragment fragment = fragments.get(0);
+
+        // Verify toJsonFragment returns a single value for non-multivalued property
+        JSONObject json = fragment.toJsonFragment(Locale.ENGLISH);
+        assertTrue(json.has("label"));
+        // label should be a string, not an array
+        assertEquals("Bob", json.getString("label"));
+
+        // Verify context entry for non-multivalued property
+        assertTrue(json.has("@context"));
+        JSONObject context = json.getJSONObject("@context");
+        assertTrue(context.has("label"));
+        assertEquals("en", context.getJSONObject("label").getString("@language"));
+    }
+
+    @Test
+    public void buildFragmentsMultivaluedWithLiteralDatatypeTest() {
+        User adminUser = dataset.calculateRead(()
+                -> dataset.getUser(
+                        UserGroupManagement.ADMIN_USERNAME,
+                        InvocationContext.EMPTY
+                )
+        );
+
+        InvocationContext ctx = new InvocationContext.Builder()
+                .fromUser(adminUser)
+                .build();
+
+        ctx.transferContext(dataset.getContext());
+
+        // ex:dave has multiple ex:score values with numeric datatypes
+        String ttl = """
+            @prefix ex: <http://example.org/> .
+            @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+            @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+            ex:dave
+                rdf:type ex:Person ;
+                ex:score "95"^^xsd:integer ;
+                ex:score "87"^^xsd:integer .
+            """;
+
+        dataset.executeWrite(()
+                -> RDFDataMgr.read(
+                        dataset,
+                        new StringReader(ttl),
+                        null,
+                        Lang.TURTLE
+                )
+        );
+
+        FragmentSettings settings = FragmentSettings.builder()
+                .addProperty(new FragmentProperty(
+                        "scores",
+                        List.of(NodeFactory.createURI(EX + "score")),
+                        false,
+                        false,
+                        true
+                ))
+                .build();
+
+        dataset.executeWrite(()
+                -> fragmentStorage.save(settings, ctx)
+        );
+
+        List<Fragment> fragments = dataset.calculateRead(()
+                -> fragmentStorage.buildFragments(
+                        List.of(NodeFactory.createURI(EX + "dave")),
+                        ctx
+                )
+        );
+
+        assertEquals(1, fragments.size());
+
+        JSONObject json = fragments.get(0).toJsonFragment(Locale.ENGLISH);
+        assertTrue(json.has("scores"));
+        JSONArray scoresArray = json.getJSONArray("scores");
+        assertEquals(2, scoresArray.length());
+
+        // Verify datatypes are preserved
+        boolean found95 = false, found87 = false;
+        for (int i = 0; i < scoresArray.length(); i++) {
+            JSONObject score = scoresArray.getJSONObject(i);
+            String value = String.valueOf(score.get("@value"));
+            String type = score.getString("@type");
+            if ("95".equals(value) && "http://www.w3.org/2001/XMLSchema#integer".equals(type)) found95 = true;
+            if ("87".equals(value) && "http://www.w3.org/2001/XMLSchema#integer".equals(type)) found87 = true;
+        }
+        assertTrue(found95, "Should contain score 95 with integer type");
+        assertTrue(found87, "Should contain score 87 with integer type");
     }
 }

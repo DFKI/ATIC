@@ -300,4 +300,107 @@ public class FragmentSettingsUnitTest {
         assertEquals(false, loaded.getProperties().get(1).isPropertyInheritance());
     }
 
+    @Test
+    public void testMultivalued() {
+        FragmentSettings settings = FragmentSettings.builder()
+                .addProperty("tags", NodeFactory.createURI(EX + "tags"), true, false, true)
+                .addProperty("name", NodeFactory.createURI(EX + "name"), false, false, false)
+                .build();
+
+        // Test toJson includes multivalued
+        JSONObject json = settings.toJson();
+        JSONArray properties = json.getJSONArray("properties");
+
+        assertEquals(2, properties.length());
+
+        JSONObject tagsProp = properties.getJSONObject(0);
+        assertEquals("tags", tagsProp.getString("key"));
+        assertEquals(true, tagsProp.getBoolean("multivalued"));
+        assertEquals(true, tagsProp.getBoolean("languageAware"));
+
+        JSONObject nameProp = properties.getJSONObject(1);
+        assertEquals("name", nameProp.getString("key"));
+        assertEquals(false, nameProp.getBoolean("multivalued"));
+        assertEquals(false, nameProp.getBoolean("languageAware"));
+
+        // Test fromJson round-trip
+        FragmentSettings loaded = FragmentSettings.fromJson(json);
+        List<FragmentSettings.FragmentProperty> loadedProperties = loaded.getProperties();
+
+        assertEquals(2, loadedProperties.size());
+        assertEquals(true, loadedProperties.get(0).isMultivalued());
+        assertEquals(false, loadedProperties.get(1).isMultivalued());
+
+        // Verify backward compatibility: old JSON without multivalued defaults to false
+        JSONObject legacyJson = new JSONObject()
+                .put("properties", new JSONArray()
+                        .put(new JSONObject()
+                                .put("key", "label")
+                                .put("properties", new JSONArray().put(new JSONObject().put("@id", EX + "label")))
+                                .put("languageAware", true)
+                        )
+                );
+        FragmentSettings legacySettings = FragmentSettings.fromJson(legacyJson);
+        assertEquals(false, legacySettings.getProperties().get(0).isMultivalued());
+    }
+
+    @Test
+    public void testSaveLoadMultivalued() {
+        User adminUser = dataset.calculateRead(()
+                -> dataset.getUser(
+                        UserGroupManagement.ADMIN_USERNAME,
+                        InvocationContext.EMPTY
+                )
+        );
+        InvocationContext ctx = new InvocationContext.Builder()
+                .fromUser(adminUser)
+                .build();
+
+        FragmentSettings settings = FragmentSettings.builder()
+                .addProperty("tags", NodeFactory.createURI(EX + "tags"), true, false, true)
+                .addProperty("name", NodeFactory.createURI(EX + "name"), false, false, false)
+                .build();
+
+        dataset.executeWrite(() -> {
+            fragmentStorage.save(null, null, settings, ctx);
+        });
+
+        dataset.executeRead(() -> {
+            FragmentSettings loaded = fragmentStorage.load(null, null, ctx);
+
+            assertNotNull(loaded);
+
+            JSONCompare.assertMatches(
+                    settings.toJson().toString(),
+                    loaded.toJson().toString(),
+                    Set.of(
+                            CompareMode.JSON_ARRAY_NON_EXTENSIBLE,
+                            CompareMode.JSON_OBJECT_NON_EXTENSIBLE
+                    )
+            );
+
+            // Verify multivalued field survives serialization round-trip
+            assertEquals(true, loaded.getProperties().get(0).isMultivalued());
+            assertEquals(false, loaded.getProperties().get(1).isMultivalued());
+        });
+    }
+
+    @Test
+    public void testMultivaluedWithTemplates() {
+        FragmentSettings settings = FragmentSettings.builder()
+                .addProperty(new FragmentSettings.FragmentProperty("summary", true, new FragmentSettings.Template("{first} {last}"), true, true))
+                .addProperty(new FragmentSettings.FragmentProperty("name", false, new FragmentSettings.Template("{given}"), false, false))
+                .build();
+
+        JSONObject json = settings.toJson();
+        JSONArray properties = json.getJSONArray("properties");
+
+        assertEquals(true, properties.getJSONObject(0).getBoolean("multivalued"));
+        assertEquals(false, properties.getJSONObject(1).getBoolean("multivalued"));
+
+        FragmentSettings loaded = FragmentSettings.fromJson(json);
+        assertEquals(true, loaded.getProperties().get(0).isMultivalued());
+        assertEquals(false, loaded.getProperties().get(1).isMultivalued());
+    }
+
 }

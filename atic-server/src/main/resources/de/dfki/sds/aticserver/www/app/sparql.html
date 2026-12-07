@@ -11,13 +11,42 @@
         <script src="/app/js/vue.global.prod.js" ></script>
         <script src="/app/js/axios.min.js"></script>
 
+        <!-- Ace Editor -->
+        <script src="/app/js/ace.js"></script>
+        <script>
+            ace.config.set("basePath", "/app/js");
+        </script>
+        <!-- Ace Editor mode: SPARQL -->
+        <script src="/app/js/mode-sparql.js"></script>
+
         <link rel="shortcut icon" href="/app/favicon.ico">
+
+        <style>
+            .ace-editor-container {
+                width: 100%;
+                height: 300px;
+                border: 1px solid #dee2e6;
+                border-radius: 4px;
+            }
+            /* URIs (IRI references like <...>) in dark blue */
+            .ace-editor-container .ace_support.ace_constant.ace_sparql {
+                color: #0033a0 !important;
+            }
+            /* CURIEs like rdf:type, xsd:string, owl:Thing, etc. */
+            .ace-editor-container .ace_support.ace_type.ace_datatype.ace_rdf.ace_schema.ace_sparql,
+            .ace-editor-container .ace_support.ace_type.ace_datatype.ace_xsd.ace_schema.ace_sparql,
+            .ace-editor-container .ace_support.ace_type.ace_datatype.ace_owl.ace_sparql {
+                color: #0033a0 !important;
+            }
+        </style>
 
         <title>SPARQL | {{instanceName}}</title>
     </head>
     <body  style="margin-left: 60px; margin-right: 60px;"> <!-- class="container-fluid" -->
 
         <div id="app">
+            <!-- Reactive tick so Vue re-renders the cancel button after 3s -->
+            <div v-show="false">{{ cancelTick }}</div>
             <div class="row align-items-center">
                 <div class="col d-flex align-items-center m-2">
                     <h3 class="mb-0 d-flex align-items-center me-2">
@@ -94,10 +123,27 @@
                                 <template v-else>
                                     <span @dblclick="editingTabIndex = index">
                                         {{ query.name }}
+                                        <i
+                                            v-if="query.isRunning"
+                                            class="fa fa-spinner fa-spin ms-1 text-primary"
+                                            title="Query executing"
+                                            ></i>
                                     </span>
                                 </template>
 
+                                <!-- Cancel button for running query (only after 3s) -->
                                 <button
+                                    v-if="canCancel(query)"
+                                    class="btn btn-sm btn-link text-danger ms-2"
+                                    @click.stop="activeQueryIndex = index; abortQuery()"
+                                    title="Cancel this query"
+                                    >
+                                    <i class="fa fa-times"></i>
+                                </button>
+
+                                <!-- Remove button -->
+                                <button
+                                    v-else
                                     class="btn btn-sm btn-link text-danger ms-2"
                                     @click.stop="handleRemoveClick(index)"
                                     v-if="queries.length > 1"
@@ -155,106 +201,150 @@
             <div class="row mb-3">
                 <div class="col">
                     <label class="form-label">
-                        SPARQL Query
-                        <button
-                            class="btn btn-primary btn-sm ms-2"
-                            @click="sendQuery"
+                        <!-- Single Execute/Cancel button -->
+                        <template v-if="!activeQuery?.isRunning">
+                            <button
+                                class="btn btn-primary btn-sm ms-2"
+                                @click="sendQuery"
+                                >
+                                <i class="fa fa-play"></i> Execute
+                            </button>
+                        </template>
+                        <template v-else-if="canCancel(activeQuery)">
+                            <button
+                                class="btn btn-danger btn-sm ms-2"
+                                @click="abortQuery"
+                                >
+                                <i class="fa fa-times"></i> Cancel
+                            </button>
+                        </template>
+                        
+                        <i v-if="activeQuery.isRunning" class="fa fa-spinner fa-spin ms-2 me-2"></i>
+                        
+                        <!-- Timing info -->
+                        <span
+                            v-if="activeQuery && activeQuery.startTime"
+                            class="ms-2"
+                            style="white-space: nowrap;"
                             >
-                            <i class="fa fa-cog"></i> Execute
-                        </button>
+                            <span :class="{
+                                'text-primary': activeQuery.isRunning,
+                                'text-success': !activeQuery.isRunning && activeQuery.endTime && !activeQuery.error,
+                                'text-danger': !activeQuery.isRunning && activeQuery.error,
+                                'text-warning': !activeQuery.isRunning && !activeQuery.endTime
+                            }">
+                                <i class="fa fa-clock me-1"></i>
+                                {{ formatDateTime(activeQuery.startTime) }}
+                                <span v-if="activeQuery.endTime"> → {{ formatTime(activeQuery.endTime) }}</span>
+                                <span v-if="activeQuery.durationMs && activeQuery.durationMs > 0" class="ms-3">
+                                    <i class="fa fa-stopwatch me-1"></i>
+                                    {{ formatDuration(activeQuery.durationMs) }}
+                                </span>
+                                <span v-if="activeQuery.activeQueryId" class="ms-3 text-muted">
+                                    <i class="fa fa-tag me-1"></i>
+                                    {{ activeQuery.activeQueryId }}
+                                </span>
+                            </span>
+                        </span>
                     </label>
 
-                    <textarea
+                    <div
                         v-if="activeQuery"
-                        class="form-control font-monospace"
-                        style="font-size: 12px"
-                        rows="10"
-                        v-model="activeQuery.content"
-                        ></textarea>
+                        id="editor-sparql"
+                        class="ace-editor-container"
+                    ></div>
                 </div>
             </div>
 
             <div class="row">
                 <div class="col">
 
-                    <ul class="nav nav-tabs mb-3">
+                    <!-- Tabs and results (hidden while running) -->
+                    <template v-if="!activeQuery?.isRunning">
 
-                        <li class="nav-item">
-                            <a
-                                href="#"
-                                class="nav-link"
-                                :class="{active: activeResultTab === 'table'}"
-                                @click.prevent="activeResultTab = 'table'"
-                                >
-                                Table
-                            </a>
-                        </li>
+                        <ul class="nav nav-tabs mb-3">
 
-                        <li class="nav-item">
-                            <a
-                                href="#"
-                                class="nav-link"
-                                :class="{active: activeResultTab === 'raw'}"
-                                @click.prevent="activeResultTab = 'raw'"
-                                >
-                                Raw
-                            </a>
-                        </li>
+                            <li class="nav-item">
+                                <a
+                                    href="#"
+                                    class="nav-link"
+                                    :class="{active: activeQuery?.activeResultTab === 'table'}"
+                                    @click.prevent="setActiveResultTab('table')"
+                                    >
+                                    Table <span v-if="activeQuery?._truncated" class="badge bg-warning text-dark ms-1">{{ activeQuery._totalRows }}</span>
+                                </a>
+                            </li>
 
-                        <li class="nav-item">
-                            <a
-                                href="#"
-                                class="nav-link"
-                                :class="{active: activeResultTab === 'error'}"
-                                @click.prevent="activeResultTab = 'error'"
-                                >
-                                Error
-                            </a>
-                        </li>
+                            <li class="nav-item">
+                                <a
+                                    href="#"
+                                    class="nav-link"
+                                    :class="{active: activeQuery?.activeResultTab === 'raw'}"
+                                    @click.prevent="setActiveResultTab('raw')"
+                                    >
+                                    Raw <span v-if="activeQuery?._rawTruncated" class="badge bg-warning text-dark ms-1">truncated</span>
+                                </a>
+                            </li>
 
-                    </ul>
+                            <li class="nav-item">
+                                <a
+                                    href="#"
+                                    class="nav-link"
+                                    :class="{active: activeQuery?.activeResultTab === 'error'}"
+                                    @click.prevent="setActiveResultTab('error')"
+                                    >
+                                    Error
+                                </a>
+                            </li>
 
-                    <div v-if="activeResultTab === 'raw'">
+                        </ul>
+
+                    <div v-if="activeQuery?.activeResultTab === 'raw'">
+
+                        <div v-if="activeQuery?._rawTruncated" class="alert alert-warning mb-2">
+                            <i class="fa fa-exclamation-triangle"></i>
+                            Raw JSON truncated for performance (~1 MB shown, original: {{ activeQuery._rawTruncatedAt }} chars).
+                        </div>
 
                         <textarea
                             class="form-control font-monospace"
                             style="font-size: 12px"
                             rows="30"
                             readonly
-                            :value="rawResult"
+                            :value="activeQuery?.rawResult"
                             ></textarea>
 
                     </div>
 
-                    <div v-if="activeResultTab === 'error'">
+                    <div v-if="activeQuery?.activeResultTab === 'error'">
 
                         <div
                             class="alert alert-danger"
-                            v-if="error"
+                            v-if="activeQuery?.error"
                             >
-                            <strong>HTTP {{ error.status }}</strong><br>
-                            <pre>{{ error.message }}</pre>
+                            <strong>HTTP {{ activeQuery.error.status }}</strong><br>
+                            <pre>{{ activeQuery.error.message }}</pre>
                         </div>
 
                     </div>
 
-                    <div v-if="activeResultTab === 'table'" style="font-size: 12px">
-                        <div v-if="tableData && tableData.results">
+                    <div v-if="activeQuery?.activeResultTab === 'table'" style="font-size: 12px">
+                        <div v-if="activeQuery?.tableData && activeQuery.tableData.results">
 
                             <table class="table table-sm table-bordered font-monospace">
 
                                 <thead>
                                     <tr>
-                                        <th v-for="v in tableData.head.vars" :key="v">
+                                        <th v-for="v in activeQuery.tableData.head.vars" :key="v">
                                             {{ v }}
                                         </th>
                                     </tr>
                                 </thead>
 
                                 <tbody>
-                                    <tr v-for="(row, rowIndex) in tableData.results.bindings" :key="rowIndex">
+                                    <tr v-for="(row, rowIndex) in activeQuery.tableData.results.bindings" :key="rowIndex">
 
-                                        <td v-for="v in tableData.head.vars" :key="v">
+                                        <td v-for="v in activeQuery.tableData.head.vars" :key="v">
 
                                             <span v-if="row[v]">
                                                 <span v-if="row[v].type === 'uri'">
@@ -383,6 +473,24 @@
 
                             </table>
 
+                            <!-- Truncation warning -->
+                            <div v-if="activeQuery?._truncated" class="alert alert-warning mt-2">
+                                <i class="fa fa-exclamation-triangle"></i>
+                                Results truncated: {{ activeQuery._totalRows }} rows returned.
+                                <template v-if="activeQuery._rawTruncated">
+                                    Table shows first {{ MAX_RESULT_ROWS }} rows. Raw JSON truncated to ~1 MB (original: {{ activeQuery._rawTruncatedAt }} chars).
+                                </template>
+                                <template v-else>
+                                    Table shows first {{ MAX_RESULT_ROWS }} rows.
+                                    <button
+                                        class="btn btn-sm btn-link ps-2"
+                                        @click="activeQuery.activeResultTab = 'raw'"
+                                        >
+                                        View raw JSON →
+                                    </button>
+                                </template>
+                            </div>
+
                         </div>
 
                         <div v-else class="alert alert-secondary">
@@ -392,6 +500,7 @@
 
                 </div>
             </div>
+            </template>
         </div>
 
 
@@ -414,14 +523,7 @@ var app = createApp({
 
             editingTabIndex: null,
             
-            prefixMap: {}, 
-
-            activeResultTab: "table",
-
-            rawResult: "",
-            tableData: null,
-
-            error: null,
+            prefixMap: {},
 
             nextQueryNumber: 1,
 
@@ -431,7 +533,17 @@ var app = createApp({
 `,
 
             defaultPrefixes: `{{defaultPrefixes}}
-`
+`,
+
+            // Ace editor
+            aceEditor: null,
+
+            // Query execution state (per-query, stored on query object)
+            // activeQueryId and isRunning are now properties of each query object
+
+            // Reactive tick used to update cancel button visibility
+            cancelTick: 0,
+            cancelTimer: null
         };
     },
 
@@ -465,9 +577,24 @@ var app = createApp({
         }
     },
 
+    // Result display limit to prevent browser freeze
+    MAX_RESULT_ROWS: 1000,
+
     mounted() {
         this.getAuthMe();
         this.loadState();
+        this.$nextTick(() => this.syncEditorToQuery());
+    },
+    updated() {
+        if (this.activeQuery) {
+            this.syncEditorToQuery();
+        }
+    },
+    beforeUnmount() {
+        if (this.aceEditor) {
+            this.aceEditor.destroy();
+            this.aceEditor = null;
+        }
     },
 
     watch: {
@@ -488,19 +615,48 @@ var app = createApp({
         activeQueryIndex: {
             handler() {
                 this.saveState();
+                if (this.activeQuery) {
+                    this.syncEditorToQuery();
+                }
+            }
+        },
+
+        activeQuery: {
+            handler(newVal) {
+                if (newVal) {
+                    this.syncEditorToQuery();
+                }
             }
         },
 
     },
 
     methods: {
+        setActiveResultTab(tab) {
+            if (this.activeQuery) {
+                this.activeQuery.activeResultTab = tab;
+            }
+        },
+
         addQuery() {
 
             this.queries.push({
                 id: Date.now(),
                 name: `Query ${this.nextQueryNumber}`,
                 content: this.defaultQuery,
-                endpoint: "/sparql"
+                endpoint: "/sparql",
+                // Per-query execution state
+                isRunning: false,
+                activeQueryId: null,
+                error: null,
+                rawResult: null,
+                tableData: null,
+                activeResultTab: "table",
+                // Timing
+                startTime: null,
+                runningSince: null,
+                endTime: null,
+                durationMs: null
             });
 
             this.nextQueryNumber++;
@@ -590,14 +746,29 @@ var app = createApp({
 
         async sendQuery() {
 
-            this.error = null;
-            this.rawResult = null;
-            this.tableData = null;
+            const q = this.activeQuery;
+            if (!q) return;
+
+            // Mark this specific query as running (per-query state)
+            q.isRunning = true;
+            // Generate query ID client-side so we can abort before response arrives
+            q.activeQueryId = crypto.randomUUID ? crypto.randomUUID() : this.generateUUID();
+            q.error = null;
+            q.rawResult = null;
+            q.tableData = null;
+            q.activeResultTab = "table";
+            q.startTime = new Date().toISOString();
+            q.runningSince = Date.now();
+            q.endTime = null;
+            q.durationMs = null;
+
+            // Start reactive timer so cancel button appears after 3 seconds
+            this.startCancelTimer();
 
             const queryText =
-                    this.prefixes + "\n\n" + this.activeQuery.content;
+                    this.prefixes + "\n\n" + q.content;
 
-            const endpoint = this.normalizeEndpoint(this.activeEndpoint);
+            const endpoint = this.normalizeEndpoint(q.endpoint || "/sparql");
 
             const isUpdateEndpoint = endpoint.endsWith("/update");
 
@@ -614,31 +785,72 @@ var app = createApp({
                                         "application/x-www-form-urlencoded",
 
                                 "Accept":
-                                        "application/sparql-results+json"
+                                        "application/sparql-results+json",
+
+                                "Atic-Query-Id":
+                                        q.activeQueryId
                             },
 
                             responseType: "text",
 
                             validateStatus(status) {
+                                // Only treat 2xx as success; 408/409 are handled as errors below
                                 return status >= 200 && status < 300;
                             }
                         }
                 );
 
                 if (response.status === 204) {
-                    this.rawResult = "HTTP 204 No Content: Update executed successfully";
+                    q.rawResult = "HTTP 204 No Content: Update executed successfully";
 
                 } else {
 
-                    this.rawResult = response.data;
-                    this.tableData = JSON.parse(this.rawResult)
+                    q.rawResult = response.data;
+                    q.tableData = JSON.parse(q.rawResult);
+
+                    // Limit result rows to prevent browser freeze
+                    let totalRows = 0;
+                    if (q.tableData.results && q.tableData.results.bindings) {
+                        totalRows = q.tableData.results.bindings.length;
+                    }
+
+                    if (totalRows > this.MAX_RESULT_ROWS) {
+                        q._truncated = true;
+                        q._totalRows = totalRows;
+                        // Truncate table data
+                        q.tableData.results.bindings = q.tableData.results.bindings.slice(0, this.MAX_RESULT_ROWS);
+                        // Truncate raw string to prevent DOM overload
+                        const maxRawLength = 2 * 1024 * 1024; // 2 MB limit for raw view
+                        if (q.rawResult.length > maxRawLength) {
+                            q._rawTruncated = true;
+                            q._rawTruncatedAt = q.rawResult.length;
+                            // Keep the beginning and end with an ellipsis in between
+                            const headChars = 500000; // 500 KB head
+                            const tailChars = 500000; // 500 KB tail
+                            q.rawResult = q.rawResult.substring(0, headChars) +
+                                "\n\n<!-- ... truncated (original: " + totalRows + " rows, " + q.rawResult.length + " chars) ... -->\n\n" +
+                                q.rawResult.substring(q.rawResult.length - tailChars);
+                        } else {
+                            q._rawTruncated = false;
+                        }
+                    } else {
+                        q._truncated = false;
+                        q._rawTruncated = false;
+                    }
                 }
+
+                // Keep client-generated ID; server may echo it back in header
+                q.activeQueryId = response.headers["atic-query-id"] || q.activeQueryId;
 
                 if(isUpdateEndpoint) {
-                    this.activeResultTab = "raw";
+                    q.activeResultTab = "raw";
                 } else {
-                    this.activeResultTab = "table";
+                    q.activeResultTab = "table";
                 }
+
+                // Record end time and duration
+                q.endTime = new Date().toISOString();
+                q.durationMs = Date.now() - new Date(q.startTime).getTime();
 
             } catch (error) {
 
@@ -647,32 +859,147 @@ var app = createApp({
 
                 if (error.response) {
                     status = error.response.status;
-                    message = error.response.data || error.message;
+                    let rawMessage = error.response.data || error.message;
+
+                    // Parse JSON error bodies
+                    if (typeof rawMessage === "string" && rawMessage.startsWith("{")) {
+                        try {
+                            const jsonErr = JSON.parse(rawMessage);
+                            message = jsonErr.error || rawMessage;
+                        } catch {
+                            message = rawMessage;
+                        }
+                    } else {
+                        message = rawMessage;
+                    }
+
+                    // Handle specific status codes
+                    if (status === 408) {
+                        // Try to extract timeout from server JSON
+                        try {
+                            const jsonErr = JSON.parse(error.response.data);
+                            if (jsonErr.error && jsonErr.error.match(/\d+/)) {
+                                const secs = jsonErr.error.match(/after (\d+) seconds/);
+                                if (secs) {
+                                    message = "Query timed out after " + secs[1] + " seconds";
+                                }
+                            }
+                        } catch {
+                            // Already parsed above
+                        }
+                        if (message === "Query timed out" || message.indexOf("seconds") === -1) {
+                            message = "Query timed out";
+                        }
+                    } else if (status === 409) {
+                        message = "Query was aborted";
+                    }
+
+                    // Clean up query ID on server-side errors
+                    if (status === 408 || status === 409) {
+                        q.activeQueryId = null;
+                    }
                 } else {
                     message = error.message;
                 }
 
-                this.error = {
+                q.error = {
                     status,
                     message
                 };
 
-                this.activeResultTab = "error";
+                q.activeResultTab = "error";
+            } finally {
+                q.isRunning = false;
+                this.stopCancelTimer();
+                if (q.startTime && !q.endTime) {
+                    q.endTime = new Date().toISOString();
+                    q.durationMs = Date.now() - new Date(q.startTime).getTime();
+                }
+            }
+        },
+
+        startCancelTimer() {
+            this.cancelTick++; // trigger one immediate update
+            if (this.cancelTimer) return;
+            this.cancelTimer = setInterval(() => {
+                this.cancelTick++;
+            }, 500);
+        },
+
+        stopCancelTimer() {
+            if (this.cancelTimer) {
+                clearInterval(this.cancelTimer);
+                this.cancelTimer = null;
+            }
+        },
+
+        async abortQuery() {
+            const q = this.activeQuery;
+            if (!q || !q.activeQueryId) return;
+
+            try {
+                const response = await axios.post(
+                        "/sparql:abort",
+                        new URLSearchParams({ queryId: q.activeQueryId })
+                );
+                q.error = {
+                    status: 0,
+                    message: "Query aborted: " + q.activeQueryId
+                };
+                q.activeResultTab = "error";
+            } catch (error) {
+                // Query may have already finished; ignore 404
+                if (error.response && error.response.status === 404) {
+                    // Query already completed, clean up silently
+                } else {
+                    q.error = {
+                        status: error.response?.status || 0,
+                        message: error.response?.data || error.message || "Abort failed"
+                    };
+                    q.activeResultTab = "error";
+                }
+            } finally {
+                q.isRunning = false;
+                q.activeQueryId = null;
+                this.stopCancelTimer();
+                if (!q.endTime) {
+                    q.endTime = new Date().toISOString();
+                    q.durationMs = q.startTime ? Date.now() - new Date(q.startTime).getTime() : 0;
+                }
             }
         },
 
         saveState() {
+            // Avoid frequent saves (throttle)
+            if (this._saveTimer) clearTimeout(this._saveTimer);
+            this._saveTimer = setTimeout(() => {
+                try {
+                    const savedQueries = this.queries.map(q => ({
+                        id: q.id,
+                        name: q.name,
+                        content: q.content,
+                        endpoint: q.endpoint || "/sparql"
+                        // Do NOT save execution state (isRunning, activeQueryId, error,
+                        // rawResult, tableData, timing, etc.)
+                    }));
 
-            localStorage.setItem(
-                    "atic-sparql-client-state",
-                    JSON.stringify({
+                    const state = JSON.stringify({
                         prefixes: this.prefixes,
                         endpoint: this.endpoint,
-                        queries: this.queries,
+                        queries: savedQueries,
                         activeQueryIndex: this.activeQueryIndex,
                         nextQueryNumber: this.nextQueryNumber
-                    })
-                    );
+                    });
+
+                    localStorage.setItem(
+                            "atic-sparql-client-state",
+                            state
+                            );
+                } catch (e) {
+                    // localStorage full - don't crash
+                    console.warn("localStorage save failed:", e.message);
+                }
+            }, 500);
         },
 
         loadState() {
@@ -691,6 +1018,21 @@ var app = createApp({
                 this.activeQueryIndex =
                         state.activeQueryIndex || 0;
                 this.nextQueryNumber = state.nextQueryNumber || 1;
+
+                // Ensure loaded queries have per-query state properties
+                for (const q of this.queries) {
+                    if (q.isRunning === undefined) {
+                        q.isRunning = false;
+                        q.activeQueryId = null;
+                        q.error = null;
+                        q.rawResult = null;
+                        q.tableData = null;
+                        q.activeResultTab = "table";
+                        q.startTime = null;
+                        q.endTime = null;
+                        q.durationMs = null;
+                    }
+                }
             }
 
             if (this.queries.length === 0) {
@@ -700,7 +1042,18 @@ var app = createApp({
                         id: Date.now(),
                         name: `Query ${this.nextQueryNumber}`,
                         content: this.defaultQuery,
-                        endpoint: "/sparql"
+                        endpoint: "/sparql",
+                        // Per-query execution state
+                        isRunning: false,
+                        activeQueryId: null,
+                        error: null,
+                        rawResult: null,
+                        tableData: null,
+                        activeResultTab: "table",
+                        // Timing
+                        startTime: null,
+                        endTime: null,
+                        durationMs: null
                     }
                 ];
 
@@ -772,6 +1125,95 @@ var app = createApp({
         postLogout() {
             axios.post('/auth/logout').then(response => {
                 window.location.href = response.data.redirect;
+            });
+        },
+
+        // ---- Ace Editor ----
+        initAceEditor() {
+            if (this.aceEditor) return;
+            const container = document.getElementById('editor-sparql');
+            if (!container) return;
+            const editor = ace.edit('editor-sparql');
+            editor.setTheme('ace/theme/github');
+            editor.session.setMode('ace/mode/sparql');
+            editor.setOptions({
+                useWorker: false,
+                fontSize: '13px',
+                tabSize: 2,
+                useSoftTabs: true,
+                showPrintMargin: false,
+                wrap: true,
+                highlightActiveLine: true,
+                behavioursEnabled: true
+            });
+            editor.session.on('change', () => {
+                if (this.activeQuery) {
+                    this.activeQuery.content = editor.getValue();
+                    this.saveState();
+                }
+            });
+            this.aceEditor = editor;
+        },
+
+        syncEditorToQuery() {
+            if (!this.aceEditor) {
+                this.initAceEditor();
+            }
+            if (this.aceEditor && this.activeQuery) {
+                const editorVal = this.aceEditor.getValue();
+                const queryVal = this.activeQuery.content;
+                if (editorVal !== queryVal) {
+                    this.aceEditor.setValue(queryVal, -1);
+                }
+                this.aceEditor.resize(true);
+            }
+        },
+
+        // ---- Cancel Delay (only show cancel after 3s) ----
+        canCancel(query) {
+            if (!query || !query.isRunning) return false;
+            if (!query.runningSince) return false;
+            return (Date.now() - query.runningSince) >= 3000;
+        },
+
+        // ---- Formatting Helpers ----
+        formatDateTime(isoString) {
+            if (!isoString) return "—";
+            const d = new Date(isoString);
+            const pad = (n) => String(n).padStart(2, "0");
+            return d.getFullYear() + "-"
+                    + pad(d.getMonth() + 1) + "-"
+                    + pad(d.getDate()) + " "
+                    + pad(d.getHours()) + ":"
+                    + pad(d.getMinutes()) + ":"
+                    + pad(d.getSeconds());
+        },
+
+        formatTime(isoString) {
+            if (!isoString) return "—";
+            const d = new Date(isoString);
+            const pad = (n) => String(n).padStart(2, "0");
+            return pad(d.getHours()) + ":"
+                    + pad(d.getMinutes()) + ":"
+                    + pad(d.getSeconds());
+        },
+
+        formatDuration(ms) {
+            if (ms === null || ms === undefined) return "—";
+            if (ms < 1000) return ms + " ms";
+            const secs = (ms / 1000).toFixed(1);
+            if (secs < 60) return secs + " s";
+            const mins = Math.floor(secs / 60);
+            const remainingSecs = Math.round(secs % 60);
+            return mins + ":" + (remainingSecs < 10 ? "0" : "") + remainingSecs;
+        },
+
+        generateUUID() {
+            // Fallback UUID v4 generator for browsers without crypto.randomUUID
+            return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function(c) {
+                const r = (Math.random() * 16) | 0;
+                const v = c === "x" ? r : (r & 0x3) | 0x8;
+                return v.toString(16);
             });
         }
     },

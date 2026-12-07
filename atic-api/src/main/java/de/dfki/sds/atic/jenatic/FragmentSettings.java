@@ -67,6 +67,11 @@ public class FragmentSettings {
             return this;
         }
 
+        public Builder addProperty(String key, Node property, boolean languageAware, boolean propertyInheritance, boolean multivalued) {
+            this.properties.add(new FragmentProperty(key, property, languageAware, propertyInheritance, multivalued));
+            return this;
+        }
+
         public Builder fromJson(JSONObject json) {
             this.properties = new ArrayList<>();
 
@@ -78,6 +83,7 @@ public class FragmentSettings {
                     String key = propertyJson.getString("key");
                     boolean languageAware = propertyJson.getBoolean("languageAware");
                     boolean propertyInheritance = propertyJson.optBoolean("propertyInheritance", false);
+                    boolean multivalued = propertyJson.optBoolean("multivalued", false);
                     // Template-based properties use "templates" key, property-based use "properties"
                     JSONArray rankingArray = propertyJson.has("templates")
                             ? propertyJson.getJSONArray("templates")
@@ -91,7 +97,7 @@ public class FragmentSettings {
                         }
                     }
 
-                    this.properties.add(new FragmentProperty(key, propertyRanking, languageAware, propertyInheritance));
+                    this.properties.add(new FragmentProperty(key, propertyRanking, languageAware, propertyInheritance, multivalued));
                 }
             } else if (json.has("templates")) {
                 JSONArray templatesArray = json.getJSONArray("templates");
@@ -101,6 +107,7 @@ public class FragmentSettings {
                     String key = templateJson.getString("key");
                     boolean languageAware = templateJson.getBoolean("languageAware");
                     boolean propertyInheritance = templateJson.optBoolean("propertyInheritance", false);
+                    boolean multivalued = templateJson.optBoolean("multivalued", false);
                     JSONArray rankingArray = templateJson.getJSONArray("templates");
 
                     List<Template> templateRanking = new ArrayList<>();
@@ -114,7 +121,7 @@ public class FragmentSettings {
                         ));
                     }
 
-                    this.properties.add(new FragmentProperty(key, languageAware, templateRanking, propertyInheritance));
+                    this.properties.add(new FragmentProperty(key, languageAware, templateRanking, propertyInheritance, multivalued));
                 }
             } else {
                 throw new IllegalArgumentException(
@@ -137,45 +144,64 @@ public class FragmentSettings {
         private final List<Template> templateRanking;
         private final boolean languageAware;
         private final boolean propertyInheritance;
+        private final boolean multivalued;
 
         public FragmentProperty(String key, Node property, boolean languageAware, boolean propertyInheritance) {
-            this(key, List.of(property), languageAware, propertyInheritance);
+            this(key, List.of(property), languageAware, propertyInheritance, false);
+        }
+
+        public FragmentProperty(String key, Node property, boolean languageAware, boolean propertyInheritance, boolean multivalued) {
+            this(key, List.of(property), languageAware, propertyInheritance, multivalued);
         }
 
         public FragmentProperty(String key, Node property, boolean languageAware) {
-            this(key, List.of(property), languageAware, false);
+            this(key, List.of(property), languageAware, false, false);
         }
 
-        public FragmentProperty(String key, List<Node> propertyRanking, boolean languageAware, boolean propertyInheritance) {
+        public FragmentProperty(String key, List<Node> propertyRanking, boolean languageAware, boolean propertyInheritance, boolean multivalued) {
             this.key = key;
             this.propertyRanking = propertyRanking;
             this.templateRanking = null;
             this.languageAware = languageAware;
             this.propertyInheritance = propertyInheritance;
+            this.multivalued = multivalued;
+        }
+
+        public FragmentProperty(String key, List<Node> propertyRanking, boolean languageAware, boolean propertyInheritance) {
+            this(key, propertyRanking, languageAware, propertyInheritance, false);
         }
 
         public FragmentProperty(String key, List<Node> propertyRanking, boolean languageAware) {
-            this(key, propertyRanking, languageAware, false);
+            this(key, propertyRanking, languageAware, false, false);
+        }
+
+        public FragmentProperty(String key, boolean languageAware, Template template, boolean propertyInheritance, boolean multivalued) {
+            this(key, languageAware, List.of(template), propertyInheritance, multivalued);
         }
 
         public FragmentProperty(String key, boolean languageAware, Template template, boolean propertyInheritance) {
-            this(key, languageAware, List.of(template), propertyInheritance);
+            this(key, languageAware, List.of(template), propertyInheritance, false);
         }
 
         public FragmentProperty(String key, boolean languageAware, Template template) {
-            this(key, languageAware, List.of(template), false);
+            this(key, languageAware, List.of(template), false, false);
         }
 
-        public FragmentProperty(String key, boolean languageAware, List<Template> templateRanking, boolean propertyInheritance) {
+        public FragmentProperty(String key, boolean languageAware, List<Template> templateRanking, boolean propertyInheritance, boolean multivalued) {
             this.key = key;
             this.propertyRanking = null;
             this.templateRanking = templateRanking;
             this.languageAware = languageAware;
             this.propertyInheritance = propertyInheritance;
+            this.multivalued = multivalued;
+        }
+
+        public FragmentProperty(String key, boolean languageAware, List<Template> templateRanking, boolean propertyInheritance) {
+            this(key, languageAware, templateRanking, propertyInheritance, false);
         }
 
         public FragmentProperty(String key, boolean languageAware, List<Template> templateRanking) {
-            this(key, languageAware, templateRanking, false);
+            this(key, languageAware, templateRanking, false, false);
         }
 
         public JSONObject toJson() {
@@ -200,7 +226,8 @@ public class FragmentSettings {
                     .put("key", key)
                     .put(hasTemplateRanking() ? "templates" : "properties", rankingJson)
                     .put("languageAware", languageAware)
-                    .put("propertyInheritance", propertyInheritance);
+                    .put("propertyInheritance", propertyInheritance)
+                    .put("multivalued", multivalued);
         }
 
         public String getKey() {
@@ -231,6 +258,10 @@ public class FragmentSettings {
             return propertyInheritance;
         }
 
+        public boolean isMultivalued() {
+            return multivalued;
+        }
+
         @Override
         public String toString() {
             StringBuilder sb = new StringBuilder();
@@ -240,6 +271,7 @@ public class FragmentSettings {
             sb.append(", templateRanking=").append(templateRanking);
             sb.append(", languageAware=").append(languageAware);
             sb.append(", propertyInheritance=").append(propertyInheritance);
+            sb.append(", multivalued=").append(multivalued);
             sb.append('}');
             return sb.toString();
         }

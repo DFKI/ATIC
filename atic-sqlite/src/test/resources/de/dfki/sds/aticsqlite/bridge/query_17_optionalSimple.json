@@ -1,0 +1,35 @@
+{
+    "template": {
+        "$type": "array",
+        "$map": {
+            "@id": "?person",
+            "name": "?name",
+            "title": "?title"
+        },
+        "$where": [
+            "?person a schema:Person",
+            "?person foaf:name ?name"
+        ],
+        "$optional": [
+            "?person schema:jobTitle ?title"
+        ],
+        "@context": {
+            "foaf": "http://xmlns.com/foaf/0.1/",
+            "schema": "https://schema.org/"
+        }
+    },
+    "expected": [
+        {
+            "name": "Alice Smith",
+            "@id": "https://example.org/id/alice-smith",
+            "title": "Data Scientist"
+        },
+        {
+            "name": "Bob Johnson",
+            "@id": "https://example.org/id/bob-johnson",
+            "title": null
+        }
+    ],
+    "data": "data_02_optional_test.ttl",
+    "params": {}
+}

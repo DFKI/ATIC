@@ -23,6 +23,7 @@ import org.apache.jena.rdf.model.RDFNode;
 import org.apache.jena.rdf.model.Resource;
 import org.apache.jena.rdf.model.impl.ModelCom;
 import org.apache.jena.rdf.model.impl.ResourceImpl;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class Fragment extends ResourceImpl {
@@ -133,12 +134,51 @@ public final class Fragment extends ResourceImpl {
                             continue;
                         }
 
+                        String key = property.getKey();
+
+                        // Handle multivalued properties: collect ALL objects into a JSONArray
+                        if (property.isMultivalued()) {
+                            JSONObject contextEntry = JSONUtils.createJSONObject()
+                                    .put("@id", prop.getURI());
+
+                            JSONArray jsonArray = new JSONArray();
+                            for (Triple t : matching) {
+                                Node object = t.getObject();
+                                if (object.isURI() && !recursionPath.add(object)) {
+                                    continue; // skip recursive references
+                                }
+
+                                if (object.isLiteral()) {
+                                    String language = object.getLiteralLanguage();
+                                    String datatype = object.getLiteralDatatypeURI();
+
+                                    JSONObject obj = JSONUtils.createJSONObject();
+                                    if (language != null && !language.isEmpty()) {
+                                        obj.put("@value", object.getLiteralLexicalForm());
+                                        obj.put("@language", language);
+                                    } else if (datatype != null) {
+                                        obj.put("@value", literalToJsonValue(object));
+                                        obj.put("@type", datatype);
+                                    } else {
+                                        obj.put("@value", literalToJsonValue(object));
+                                    }
+                                    jsonArray.put(obj);
+                                } else if (object.isURI() || object.isBlank()) {
+                                    if (object.isURI()) {
+                                        recursionPath.remove(object);
+                                    }
+                                    jsonArray.put(objectToJson(object, locale, recursiveContext, recursionPath));
+                                }
+                            }
+                            json.put(key, jsonArray);
+                            context.put(key, contextEntry);
+                            break;
+                        }
+
                         Node object = selectObject(
                                 matching,
                                 locale,
                                 property.isLanguageAware());
-
-                        String key = property.getKey();
 
                         JSONObject contextEntry = JSONUtils.createJSONObject()
                                 .put("@id", prop.getURI());

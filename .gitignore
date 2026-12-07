@@ -1,3 +1,7 @@
+# mdbook build output
+mdbook/book/
+
+
 .classpath
 .project
 .settings

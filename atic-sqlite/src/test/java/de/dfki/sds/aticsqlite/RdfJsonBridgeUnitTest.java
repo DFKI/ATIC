@@ -137,6 +137,21 @@ public class RdfJsonBridgeUnitTest {
         runQueryTest("16_personListFragmentAdditional");
     }
     
+    @Test
+    public void optionalSimple() throws Exception {
+        runQueryTest("17_optionalSimple");
+    }
+    
+    @Test
+    public void optionalArray() throws Exception {
+        runQueryTest("18_optionalArray");
+    }
+    
+    @Test
+    public void optionalNested() throws Exception {
+        runQueryTest("19_optionalNested");
+    }
+    
     
 
     //=========================
