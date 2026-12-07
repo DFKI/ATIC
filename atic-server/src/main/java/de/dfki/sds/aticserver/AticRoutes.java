@@ -15,6 +15,7 @@ import de.dfki.sds.atic.agent.Session;
 import de.dfki.sds.atic.agent.SessionListener;
 import de.dfki.sds.atic.conf.ConfigLoader;
 import de.dfki.sds.atic.helper.JSONUtils;
+import de.dfki.sds.atic.invex.AticCategorizedResults;
 import de.dfki.sds.atic.invex.AticQueryResults;
 import de.dfki.sds.atic.invex.QueryOptions;
 import de.dfki.sds.atic.invex.QueryResults;
@@ -1057,42 +1058,56 @@ public class AticRoutes {
         String accept = ctx.header("Accept");
         HandlerType method = ctx.method();
 
+        //HTML version for human
         if (HandlerType.GET.equals(method) && accept != null && accept.contains("text/html")) {
-            try (InputStream is = AticRoutes.class.getResourceAsStream("/de/dfki/sds/aticserver/www/app/invex.html")) {
+            try (InputStream is = AticServer.class.getResourceAsStream(
+                    "/de/dfki/sds/aticserver/www/app/invex.html")) {
                 if (is == null) {
                     ctx.status(404).result("invex.html not found");
                     return;
                 }
-                ctx.html(new String(is.readAllBytes(), StandardCharsets.UTF_8));
+                String html = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+                ctx.html(html);
                 return;
             }
         }
 
+        //need QUERY
         if (!HandlerType.QUERY.equals(method)) {
             ctx.status(405).result("Method not allowed. Use QUERY.");
             return;
         }
 
+        //from auth
         InvocationContext ictx = fromJavalinContext(ctx);
         int userId = ctx.attribute("user.id");
-        JSONObject body = new JSONObject(ctx.body());
 
-        if (!body.has("operation") || body.isNull("operation")
-                || !(body.opt("operation") instanceof String) || body.getString("operation").isBlank()) {
-            ctx.status(400).json(Map.of("status", "failed",
-                    "message", "Missing or invalid 'operation'. Allowed values: initialize, continue."));
+        JSONObject body = new JSONObject(ctx.body());
+        if (!body.has("operation")
+                || body.isNull("operation")
+                || !(body.opt("operation") instanceof String)
+                || body.getString("operation").isBlank()) {
+            ctx.status(400).json(Map.of(
+                    "status", "failed",
+                    "message", "Missing or invalid 'operation'. Allowed values: initialize, continue."
+            ));
             return;
         }
         String operation = body.getString("operation");
         if (!operation.equals("initialize") && !operation.equals("continue")) {
-            ctx.status(400).json(Map.of("status", "failed",
-                    "message", "Unsupported operation '" + operation + "'. Allowed values: initialize, continue."));
+            ctx.status(400).json(Map.of(
+                    "status", "failed",
+                    "message", "Unsupported operation '" + operation
+                    + "'. Allowed values: initialize, continue."
+            ));
             return;
         }
 
-        AticQueryResults aqr;
+        AticQueryResults aqr = null;
+
         if (operation.equals("continue")) {
             String queryProcessId = body.optString("queryProcessID");
+
             aqr = datasetGraph.calculateRead(() -> {
                 try {
                     return datasetGraph.proceedWithQuery(queryProcessId);
@@ -1100,7 +1115,10 @@ public class AticRoutes {
                     throw new RuntimeException(ex);
                 }
             });
-        } else {
+
+        } else if (operation.equals("initialize")) {
+
+            //TODO later maybe fromJson impl in QueryOptions
             QueryOptions qo = new QueryOptions();
             if (body.has("queryProcessID") && !body.isNull("queryProcessID")) {
                 qo.setQueryProcessID(body.getString("queryProcessID"));
@@ -1114,12 +1132,18 @@ public class AticRoutes {
             if (body.has("offset") && !body.isNull("offset")) {
                 qo.setOffset(body.getInt("offset"));
             }
+
+            //from auth
             qo.setUserID(userId);
+
             aqr = datasetGraph.initializeQuery(qo, ictx);
         }
 
         if (aqr == null) {
-            ctx.status(500).json(Map.of("status", "failed", "message", "AticQueryResults was null"));
+            ctx.status(500).json(Map.of(
+                    "status", "failed",
+                    "message", "AticQueryResults was null"
+            ));
             return;
         }
 
@@ -1127,23 +1151,53 @@ public class AticRoutes {
         resp.put("success", aqr.isSuccess());
         resp.put("queryAccepted", aqr.isQueryAccepted());
 
+        // Old
+        // Found nodes
         List<Node> nodes = aqr.getFoundNodes();
         if (nodes != null) {
             JSONArray nodesJson = new JSONArray();
             for (Node node : nodes) {
-                nodesJson.put(node != null ? node.toString() : JSONObject.NULL);
+                if (node != null) {
+                    nodesJson.put(node.toString());
+                } else {
+                    nodesJson.put(JSONObject.NULL);
+                }
             }
             resp.put("foundNodes", nodesJson);
         }
 
+        //New
+        // Categorized results
+        List<AticCategorizedResults> catResults = aqr.getCategorizedResults();
+        if (catResults != null) {
+            JSONArray catResultArray = new JSONArray();
+            
+            for(AticCategorizedResults catResult : catResults) {
+                JSONObject obj = new JSONObject();
+                obj.put("categoryName", catResult.getCategoryName());
+                JSONArray fragmentArray = new JSONArray();
+                for(Fragment f : catResult.getFragments()) {
+                    fragmentArray.put(f.toJsonFragment(ictx.getLocale()));
+                }
+                obj.put("fragments", fragmentArray);
+                
+                catResultArray.put(obj);
+            }
+            
+            resp.put("categorizedResults", catResultArray);
+        }
+        
         String processID = aqr.getQueryProcessID();
         if (processID != null) {
             resp.put("queryProcessID", processID);
         }
 
+        // Raw query result metadata
         QueryResults raw = aqr.getRawResults();
+
         if (raw != null) {
             JSONObject rawJson = new JSONObject();
+
             rawJson.put("success", raw.isSuccess());
             rawJson.put("queryAccepted", raw.isQueryAccepted());
             rawJson.put("responseTime", raw.getResponseTime());
@@ -1153,14 +1207,18 @@ public class AticRoutes {
             rawJson.put("luceneUpperBoundGuestimationTime", raw.getLuceneUpperBoundGuestimationTime());
             rawJson.put("luceneLowerBound", raw.getLuceneLowerBound());
             rawJson.put("returnedResourceIDsCount", raw.getReturnedResourceIDsCount());
+            rawJson.put("complete", true); //TODO
+            
             String rawProcessID = raw.getQueryProcessID();
             if (rawProcessID != null) {
                 rawJson.put("queryProcessID", rawProcessID);
             }
+
             String error = raw.getError();
             if (error != null) {
                 rawJson.put("error", error);
             }
+
             long[] ids = raw.getFoundResourceIDs();
             if (ids != null) {
                 JSONArray idsJson = new JSONArray();
@@ -1169,6 +1227,7 @@ public class AticRoutes {
                 }
                 rawJson.put("foundResourceIDs", idsJson);
             }
+
             resp.put("rawResults", rawJson);
         }
 
