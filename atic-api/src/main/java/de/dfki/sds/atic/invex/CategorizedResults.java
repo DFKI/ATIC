@@ -8,12 +8,12 @@ public class CategorizedResults implements Serializable {
 
     private String category;
     
-    private long[] foundResourceIDs;
+    private ScoredID[] foundResourceIDs;
     
     public CategorizedResults() {
     }
 
-    public CategorizedResults(String category, long[] foundResourceIDs) {
+    public CategorizedResults(String category, ScoredID[] foundResourceIDs) {
         this.category = category;
         this.foundResourceIDs = foundResourceIDs;
     }
@@ -26,11 +26,11 @@ public class CategorizedResults implements Serializable {
         this.category = category;
     }
 
-    public long[] getFoundResourceIDs() {
+    public ScoredID[] getFoundResourceIDs() {
         return foundResourceIDs;
     }
 
-    public void setFoundResourceIDs(long[] foundResourceIDs) {
+    public void setFoundResourceIDs(ScoredID[] foundResourceIDs) {
         this.foundResourceIDs = foundResourceIDs;
     }
 }

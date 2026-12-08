@@ -28,7 +28,6 @@ public class QueryResults implements Serializable {
     // FIELDS: SPECIFIC METADATA (MAIN PHASE)
     //__________________________________________________________________________
     private long luceneLowerBound;
-    private long returnedResourceIDsCount;
 
     private long limit;
     private long offset;
@@ -36,8 +35,6 @@ public class QueryResults implements Serializable {
     //__________________________________________________________________________
     // FIELDS: DATA (ONLY IN MAIN PHASE)
     //__________________________________________________________________________
-    private long[] foundResourceIDs;
-
     private boolean complete;
 
     private CategorizedResults[] foundResourcesCategorized;
@@ -63,7 +60,6 @@ public class QueryResults implements Serializable {
         sb.append(", lucUBG=").append(luceneUpperBoundGuestimation);
         sb.append(", lucUBGT=").append(luceneUpperBoundGuestimationTime).append("ms");
         sb.append(", lucLB=").append(luceneLowerBound);
-        sb.append(", #returnedResults=").append(returnedResourceIDsCount);
         sb.append(" ... )");
         return sb.toString();
     }
@@ -136,14 +132,6 @@ public class QueryResults implements Serializable {
         this.luceneLowerBound = luceneLowerBound;
     }
 
-    public long getReturnedResourceIDsCount() {
-        return returnedResourceIDsCount;
-    }
-
-    public void setReturnedResourceIDsCount(long returnedResourceIDsCount) {
-        this.returnedResourceIDsCount = returnedResourceIDsCount;
-    }
-
     public long getLimit() {
         return limit;
     }
@@ -158,14 +146,6 @@ public class QueryResults implements Serializable {
 
     public void setOffset(long offset) {
         this.offset = offset;
-    }
-
-    public long[] getFoundResourceIDs() {
-        return foundResourceIDs;
-    }
-
-    public void setFoundResourceIDs(long[] foundResourceIDs) {
-        this.foundResourceIDs = foundResourceIDs;
     }
 
     public boolean isComplete() {

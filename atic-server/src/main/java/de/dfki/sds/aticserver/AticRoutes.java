@@ -17,8 +17,10 @@ import de.dfki.sds.atic.conf.ConfigLoader;
 import de.dfki.sds.atic.helper.JSONUtils;
 import de.dfki.sds.atic.invex.AticCategorizedResults;
 import de.dfki.sds.atic.invex.AticQueryResults;
+import de.dfki.sds.atic.invex.CategorizedResults;
 import de.dfki.sds.atic.invex.QueryOptions;
 import de.dfki.sds.atic.invex.QueryResults;
+import de.dfki.sds.atic.invex.ScoredID;
 import de.dfki.sds.atic.jenatic.AticGraph;
 import de.dfki.sds.atic.jenatic.AticVirtualGraph;
 import de.dfki.sds.atic.jenatic.AticVirtualGraphResponse;
@@ -1206,7 +1208,7 @@ public class AticRoutes {
             rawJson.put("luceneUpperBoundGuestimation", raw.getLuceneUpperBoundGuestimation());
             rawJson.put("luceneUpperBoundGuestimationTime", raw.getLuceneUpperBoundGuestimationTime());
             rawJson.put("luceneLowerBound", raw.getLuceneLowerBound());
-            rawJson.put("returnedResourceIDsCount", raw.getReturnedResourceIDsCount());
+            //rawJson.put("returnedResourceIDsCount", raw.getReturnedResourceIDsCount());
             rawJson.put("complete", true); //TODO
             
             String rawProcessID = raw.getQueryProcessID();
@@ -1219,11 +1221,15 @@ public class AticRoutes {
                 rawJson.put("error", error);
             }
 
-            long[] ids = raw.getFoundResourceIDs();
-            if (ids != null) {
+            CategorizedResults[] rawCatResults = raw.getFoundResourcesCategorized();
+            if (rawCatResults != null) {
                 JSONArray idsJson = new JSONArray();
-                for (long id : ids) {
-                    idsJson.put(id);
+                for (CategorizedResults catRes : rawCatResults) {
+                    JSONArray resultArray = new JSONArray();
+                    for(ScoredID scoredId : catRes.getFoundResourceIDs()) {
+                        resultArray.put(JSONUtils.createJSONObject().put("id", scoredId.getId()).put("score", scoredId.getScore()));
+                    }
+                    idsJson.put(JSONUtils.createJSONObject().put("category", catRes.getCategory()).put("results", resultArray));
                 }
                 rawJson.put("foundResourceIDs", idsJson);
             }

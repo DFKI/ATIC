@@ -23,6 +23,7 @@ import de.dfki.sds.atic.invex.InvexEmbedded;
 import de.dfki.sds.atic.invex.Normalizer;
 import de.dfki.sds.atic.invex.QueryOptions;
 import de.dfki.sds.atic.invex.QueryResults;
+import de.dfki.sds.atic.invex.ScoredID;
 import de.dfki.sds.atic.jenatic.AticDatasetGraph;
 import de.dfki.sds.atic.jenatic.AticGraph;
 import de.dfki.sds.atic.jenatic.AticVirtualGraph;
@@ -618,10 +619,10 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
         Set<Long> uniqueIds = new LinkedHashSet<>();
         if (categories != null) {
             for (CategorizedResults result : categories) {
-                long[] ids = result.getFoundResourceIDs();
+                ScoredID[] ids = result.getFoundResourceIDs();
                 if (ids != null) {
-                    for (long id : ids) {
-                        uniqueIds.add(id);
+                    for (ScoredID scoredId : ids) {
+                        uniqueIds.add(scoredId.getId());
                     }
                 }
             }
@@ -652,12 +653,12 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
             List<AticCategorizedResults> l = new ArrayList<>();
             
             for (CategorizedResults result : categories) {
-                long[] categoryIds = result.getFoundResourceIDs();
+                ScoredID[] categoryIds = result.getFoundResourceIDs();
 
                 List<Node> nodeList = new ArrayList<>();
                 if (categoryIds != null) {
-                    for (long id : categoryIds) {
-                        Node node = nodesById.get(id);
+                    for (ScoredID scoredId : categoryIds) {
+                        Node node = nodesById.get(scoredId.getId());
                         if (node != null) {
                             nodeList.add(node);
                         }
@@ -666,8 +667,8 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
                 
                 List<Fragment> fragmentList = new ArrayList<>();
                 if (categoryIds != null) {
-                    for (long id : categoryIds) {
-                        Fragment frag = fragmentsById.get(id);
+                    for (ScoredID scoredId : categoryIds) {
+                        Fragment frag = fragmentsById.get(scoredId.getId());
                         if (frag != null) {
                             fragmentList.add(frag);
                         }

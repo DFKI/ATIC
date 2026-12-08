@@ -13,7 +13,7 @@ public class AticQueryResults {
 
     private final QueryResults rawResults;
     private List<Node> foundNodes;
-    
+
     private List<AticCategorizedResults> categorizedResults;
 
     private AticQueryResults(QueryResults rawResults, List<Node> foundNodes, List<AticCategorizedResults> categorizedResults) {
@@ -41,7 +41,7 @@ public class AticQueryResults {
     public boolean isQueryAccepted() {
         return rawResults.isQueryAccepted();
     }
-
+    
     public boolean isComplete() {
         return rawResults.isComplete();
     }
@@ -68,7 +68,7 @@ public class AticQueryResults {
             this.foundNodes = foundNodes;
             return this;
         }
-        
+
         public Builder categorizedResults(List<AticCategorizedResults> categorizedResults) {
             this.categorizedResults = categorizedResults;
             return this;
