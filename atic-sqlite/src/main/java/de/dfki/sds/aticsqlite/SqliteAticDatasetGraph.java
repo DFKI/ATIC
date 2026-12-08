@@ -19,6 +19,7 @@ import de.dfki.sds.atic.invex.AticCategorizedResults;
 import de.dfki.sds.atic.invex.AticQueryResults;
 import de.dfki.sds.atic.invex.CategorizedResults;
 import de.dfki.sds.atic.invex.ExternalComponents;
+import de.dfki.sds.atic.invex.InvexConfig;
 import de.dfki.sds.atic.invex.InvexEmbedded;
 import de.dfki.sds.atic.invex.Normalizer;
 import de.dfki.sds.atic.invex.QueryOptions;
@@ -535,6 +536,9 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
 
         Path invexPath = new File(db.getFolder(), "invex").toPath();
 
+        InvexConfig invexConfig = new InvexConfig();
+        invexConfig.setDataDirectory(invexPath);
+        
         invexEmbedded = null;
 
         try {
@@ -545,11 +549,14 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
             );
 
             invexEmbedded = (InvexEmbedded) clazz
-                    .getConstructor(Path.class, ExternalComponents.class)
-                    .newInstance(invexPath, externalComponents);
+                    .getConstructor(InvexConfig.class, ExternalComponents.class)
+                    .newInstance(invexConfig, externalComponents);
 
         } catch (Throwable e) {
             // INVEX is optional; leave invexEmbedded as null.
+            int a = 0;
+            
+            System.out.println(ExceptionUtils.getStackTrace(e));
         }
     }
 
