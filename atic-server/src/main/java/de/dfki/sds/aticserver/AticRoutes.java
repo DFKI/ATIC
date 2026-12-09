@@ -1167,7 +1167,8 @@ public class AticRoutes {
                 obj.put("categoryName", catResult.getCategoryName());
                 JSONArray fragmentArray = new JSONArray();
                 for(Fragment f : catResult.getFragments()) {
-                    fragmentArray.put(f.toJsonFragment(ictx.getLocale()));
+                    JSONObject fragObj = f.toJsonFragment(ictx.getLocale());
+                    fragmentArray.put(fragObj);
                 }
                 obj.put("fragments", fragmentArray);
                 

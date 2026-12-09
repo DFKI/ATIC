@@ -5,6 +5,7 @@ import de.dfki.sds.atic.ac.Permission;
 import de.dfki.sds.atic.ac.UserGroupManagement;
 import de.dfki.sds.atic.jenatic.AticGraph;
 import de.dfki.sds.atic.jenatic.InvocationContext;
+import de.dfki.sds.atic.vocab.ATIC;
 import de.dfki.sds.atic.vocab.NFO;
 import de.dfki.sds.atic.vocab.PROV;
 import java.awt.Graphics2D;
@@ -77,8 +78,6 @@ public class BlobGraph implements AticGraph {
      */
     public static final String NS_BLOB = "urn:atic:blob:";
 
-    //TODO later better way
-    private static final String NS_ATIC_ONTO = "urn:atic:ontology:";
     public static final String PREFIX_ATIC = "atic";
 
 
@@ -456,7 +455,7 @@ public class BlobGraph implements AticGraph {
      * Set common namespace prefixes on a model (ATIC, PROV, NFO, RDFS, RDF).
      */
     private void setupPrefixes(Model model) {
-        model.setNsPrefix(PREFIX_ATIC, NS_ATIC_ONTO);
+        model.setNsPrefix(PREFIX_ATIC, ATIC.NS);
         model.setNsPrefix("prov", PROV.uri);
         model.setNsPrefix("nfo", NFO.NS);
         model.setNsPrefix("rdfs", RDFS.uri);
@@ -493,12 +492,12 @@ public class BlobGraph implements AticGraph {
 
         // sha256 and mimeType stored as raw properties (not in NFO vocabulary)
         blobRes.addProperty(
-            model.createProperty(NS_ATIC_ONTO + "sha256"),
+            ATIC.sha256,
             sha256
         );
         if (mimeType != null) {
             blobRes.addProperty(
-                model.createProperty(NS_ATIC_ONTO + "mimeType"),
+                ATIC.mimeType,
                 mimeType
             );
         }
@@ -1020,11 +1019,11 @@ public class BlobGraph implements AticGraph {
             NFO.Image
         );
         derivedRes.addProperty(
-            model.createProperty(NS_ATIC_ONTO + "width"),
+            ATIC.width,
             model.createLiteral(String.valueOf(width))
         );
         derivedRes.addProperty(
-            model.createProperty(NS_ATIC_ONTO + "height"),
+            ATIC.height,
             model.createLiteral(String.valueOf(height))
         );
         derivedRes.addProperty(NFO.fileName, new File(blobFilepath).getName());

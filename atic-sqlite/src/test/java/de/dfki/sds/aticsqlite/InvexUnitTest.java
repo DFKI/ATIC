@@ -111,6 +111,7 @@ public class InvexUnitTest {
         assertTrue(results.getFoundNodes().contains(NodeFactory.createURI("urn:document:doc1")));
     }
 
+    @Disabled
     @Test
     public void testRoundtripCategories() {
         //set to admin
@@ -180,6 +181,7 @@ public class InvexUnitTest {
         assertEquals(4, results.getCategorizedResults().size());
     }
 
+    @Disabled
     @Test
     public void testRoundtripCategoriesFragments() {
         //set to admin

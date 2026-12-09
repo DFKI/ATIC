@@ -78,41 +78,32 @@
 
             <!-- Query form -->
             <div class="card mb-3">
-                <div class="card-header">
+                <div class="card-header d-flex align-items-center">
                     <i class="fa fa-search me-1"></i>
                     Query Invex
+
+                    <select id="operation"
+                            class="form-select form-select-sm ms-2"
+                            style="width: 150px"
+                            v-model="operation">
+                        <option value="initialize">Initialize</option>
+                        <option value="continue">Continue</option>
+                    </select>
                 </div>
 
                 <div class="card-body">
                     <form @submit.prevent="postQuery()">
                         <div class="row g-3">
-                            <div class="col-md-3">
-                                <label for="operation" class="form-label">
-                                    Operation
-                                </label>
-                                <select id="operation"
-                                        class="form-select"
-                                        v-model="operation">
-                                    <option value="initialize">Initialize</option>
-                                    <option value="continue">Continue</option>
-                                </select>
+                            <div class="col-12">
+                                <textarea id="searchString"
+                                          class="form-control"
+                                          rows="3"
+                                          v-model="searchString"
+                                          @focus="operation = 'initialize'"
+                                          @input="operation = 'initialize'"
+                                          @keydown="handleSearchKeydown($event)"
+                                          placeholder="Enter search string and press Shift+Enter"></textarea>
                             </div>
-
-                            <div class="col-md-9">
-                                <label for="searchString" class="form-label">
-                                    Search string
-                                </label>
-                                <input id="searchString"
-                                       type="text"
-                                       class="form-control"
-                                       v-model="searchString"
-                                       @focus="operation = 'initialize'"
-                                       @input="operation = 'initialize'"
-                                       placeholder="Enter search string">
-                            </div>
-
-
-
 
                             <template v-if="operation === 'initialize'">
                                 <div class="col-12">
@@ -477,9 +468,61 @@ createApp({
     created() {
         this.getAuthMe();
         this.getInvexHealth();
+        this.loadOptions();
+    },
+
+    watch: {
+        limit() { this.saveOptions(); },
+        offset() { this.saveOptions(); },
+        searchString() { this.saveOptions(); },
+        typeFilterText() { this.saveOptions(); },
+        propertyFilterText() { this.saveOptions(); },
+        autoContinue() { this.saveOptions(); },
+        semanticSearch() { this.saveOptions(); },
+        summarize() { this.saveOptions(); }
     },
 
     methods: {
+        saveOptions() {
+            try {
+                localStorage.setItem('invexOptions', JSON.stringify({
+                    limit: this.limit,
+                    offset: this.offset,
+                    searchString: this.searchString,
+                    typeFilterText: this.typeFilterText,
+                    propertyFilterText: this.propertyFilterText,
+                    autoContinue: this.autoContinue,
+                    semanticSearch: this.semanticSearch,
+                    summarize: this.summarize
+                }));
+            } catch (_) {}
+        },
+
+        loadOptions() {
+            try {
+                const raw = localStorage.getItem('invexOptions');
+                if (raw) {
+                    const opts = JSON.parse(raw);
+                    if (opts.limit !== undefined) this.limit = opts.limit;
+                    if (opts.offset !== undefined) this.offset = opts.offset;
+                    if (opts.searchString !== undefined) this.searchString = opts.searchString;
+                    if (opts.typeFilterText !== undefined) this.typeFilterText = opts.typeFilterText;
+                    if (opts.propertyFilterText !== undefined) this.propertyFilterText = opts.propertyFilterText;
+                    if (opts.autoContinue !== undefined) this.autoContinue = opts.autoContinue;
+                    if (opts.semanticSearch !== undefined) this.semanticSearch = opts.semanticSearch;
+                    if (opts.summarize !== undefined) this.summarize = opts.summarize;
+                }
+            } catch (_) {}
+        },
+
+        handleSearchKeydown(e) {
+            if (e.key === 'Enter' && e.shiftKey) {
+                e.preventDefault();
+                e.target.blur();
+                this.postQuery();
+            }
+        },
+
         getAuthMe() {
             axios.get('/auth/me')
                     .then(response => {
@@ -703,6 +746,7 @@ createApp({
             this.queryResult = null;
             this.querySuccess = false;
             this.showJson = false;
+            this.saveOptions();
         },
 
         postLogout() {

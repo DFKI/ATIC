@@ -30,6 +30,7 @@ import de.dfki.sds.atic.jenatic.AticGraph;
 import de.dfki.sds.atic.jenatic.AticVirtualGraph;
 import de.dfki.sds.atic.jenatic.Fragment;
 import de.dfki.sds.atic.jenatic.InvocationContext;
+import de.dfki.sds.atic.vocab.ATIC;
 import de.dfki.sds.aticsqlite.agent.AgentSessionManager;
 import edu.lehigh.swat.bench.uba.Generator;
 import edu.lehigh.swat.bench.uba.StreamRDFWriter;
@@ -161,7 +162,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
 
     private InvexEmbedded invexEmbedded;
     private Map<String, InvocationContext> invexProcessIdToContext;
-    
+
     private FragmentStorage fragmentStorage;
 
     private VueComponentStorage vueComponentStorage;
@@ -535,7 +536,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
         });
 
         Path invexPath = new File(db.getFolder(), "invex").toPath();
-        
+
         InvexConfig invexConfig = new InvexConfig();
         invexConfig.setDataDirectory(invexPath);
 
@@ -573,7 +574,6 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
 
     //============================================================
     //invex
-    
     public AticQueryResults initializeQuery(QueryOptions options, InvocationContext ctx) throws Exception {
         if (!isInvexAvailable()) {
             throw new IllegalStateException("Invex not loaded");
@@ -582,11 +582,11 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
         QueryResults queryResults = invexEmbedded.initializeQuery(options);
 
         AticQueryResults aticQueryResults = AticQueryResults.builder(queryResults).build();
-        
+
         //save it for proceedWithQuery
         //TODO should expire
         invexProcessIdToContext.put(aticQueryResults.getQueryProcessID(), ctx);
-        
+
         return aticQueryResults;
     }
 
@@ -594,30 +594,151 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
         if (!isInvexAvailable()) {
             throw new IllegalStateException("Invex not loaded");
         }
-        
+
         if (!invexProcessIdToContext.containsKey(queryProcessId)) {
             throw new IllegalStateException("Necessary to call initializeQuery first");
         }
-        
+
         InvocationContext ctx = invexProcessIdToContext.get(queryProcessId);
-        
+
         QueryResults queryResults = invexEmbedded.proceedWithQuery(queryProcessId);
-        
+
+        AticQueryResults.Builder aticQueryResultsBuilder
+                = AticQueryResults.builder(queryResults);
+
+        // TODO: can be removed later
+        aticQueryResultsBuilder.foundNodes(new ArrayList<>());
+
+        CategorizedResults[] categories = queryResults.getFoundResourcesCategorized();
+
+        Set<Long> uniqueIds = new LinkedHashSet<>();
+
+        if (categories != null) {
+            for (CategorizedResults result : categories) {
+                ScoredID[] scoredIds = result.getFoundResourceIDs();
+
+                if (scoredIds != null) {
+                    for (ScoredID scoredId : scoredIds) {
+                        uniqueIds.add(scoredId.getId());
+                    }
+                }
+            }
+        }
+
+        List<Long> ids = new ArrayList<>(uniqueIds);
+        long[] resourceIds = ids.stream()
+                .mapToLong(Long::longValue)
+                .toArray();
+
+        List<Node> resolvedNodes = resourceIds.length == 0
+                ? new ArrayList<>()
+                : AticGraphUtils.resolveResourceIds(resourceIds, db);
+
+        // Create an additional graph containing the scores.
+        Graph g = GraphFactory.createDefaultGraph();
+
+        Map<Long, Node> nodesById = new HashMap<>();
+
+        for (int i = 0; i < ids.size(); i++) {
+            nodesById.put(ids.get(i), resolvedNodes.get(i));
+        }
+
+        if (categories != null) {
+            for (CategorizedResults result : categories) {
+                ScoredID[] scoredIds = result.getFoundResourceIDs();
+
+                if (scoredIds != null) {
+                    for (ScoredID scoredId : scoredIds) {
+                        Node node = nodesById.get(scoredId.getId());
+
+                        if (node != null) {
+                            g.add(Triple.create(
+                                    node,
+                                    ATIC.score.asNode(),
+                                    NodeFactory.createLiteralByValue(
+                                            scoredId.getScore()
+                                    )
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Build fragments including the additional score triples.
+        List<Fragment> fragments = resourceIds.length == 0
+                ? new ArrayList<>()
+                : getFragmentStorage().buildFragments(resourceIds, g, ctx);
+
+        Map<Long, Fragment> fragmentsById = new HashMap<>();
+
+        for (int i = 0; i < ids.size(); i++) {
+            fragmentsById.put(ids.get(i), fragments.get(i));
+        }
+
+        if (categories != null) {
+            List<AticCategorizedResults> l = new ArrayList<>();
+
+            for (CategorizedResults result : categories) {
+                ScoredID[] categoryIds = result.getFoundResourceIDs();
+
+                List<Node> nodeList = new ArrayList<>();
+
+                if (categoryIds != null) {
+                    for (ScoredID scoredId : categoryIds) {
+                        Node node = nodesById.get(scoredId.getId());
+
+                        if (node != null) {
+                            nodeList.add(node);
+                        }
+                    }
+                }
+
+                List<Fragment> fragmentList = new ArrayList<>();
+
+                if (categoryIds != null) {
+                    for (ScoredID scoredId : categoryIds) {
+                        Fragment frag = fragmentsById.get(scoredId.getId());
+
+                        if (frag != null) {
+                            fragmentList.add(frag);
+                        }
+                    }
+                }
+
+                AticCategorizedResults aticCategorizedResults
+                        = new AticCategorizedResults(
+                                result.getCategory(),
+                                fragmentList
+                        );
+
+                l.add(aticCategorizedResults);
+            }
+
+            aticQueryResultsBuilder.categorizedResults(l);
+        }
+
+        return aticQueryResultsBuilder.build();
+    }
+
+    public AticQueryResults proceedWithQueryOld(String queryProcessId) throws Exception {
+        if (!isInvexAvailable()) {
+            throw new IllegalStateException("Invex not loaded");
+        }
+
+        if (!invexProcessIdToContext.containsKey(queryProcessId)) {
+            throw new IllegalStateException("Necessary to call initializeQuery first");
+        }
+
+        InvocationContext ctx = invexProcessIdToContext.get(queryProcessId);
+
+        QueryResults queryResults = invexEmbedded.proceedWithQuery(queryProcessId);
+
         AticQueryResults.Builder aticQueryResultsBuilder = AticQueryResults.builder(queryResults);
 
-        /*
-        long[] foundResourceIds = queryResults.getFoundResourceIDs();
-        List<Node> foundNodes;
-        if (foundResourceIds == null || foundResourceIds.length == 0) {
-            foundNodes = new ArrayList<>();
-        } else {
-            foundNodes = AticGraphUtils.resolveResourceIds(foundResourceIds, db);
-        }
-        aticQueryResultsBuilder.foundNodes(foundNodes);
-        */
-        //TODO might be later as category
+        //TODO can be removed later
         aticQueryResultsBuilder.foundNodes(new ArrayList<>());
-        
+
         CategorizedResults[] categories = queryResults.getFoundResourcesCategorized();
 
         Set<Long> uniqueIds = new LinkedHashSet<>();
@@ -638,7 +759,8 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
         List<Node> resolvedNodes = resourceIds.length == 0
                 ? new ArrayList<>()
                 : AticGraphUtils.resolveResourceIds(resourceIds, db);
-        
+
+        //TODO need to graph.add(node, ATIC.score, createTypedLiteral(scoredId.getScore()));
         List<Fragment> fragments = resourceIds.length == 0
                 ? new ArrayList<>()
                 : getFragmentStorage().buildFragments(resourceIds, ctx);
@@ -647,7 +769,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
         for (int i = 0; i < ids.size(); i++) {
             nodesById.put(ids.get(i), resolvedNodes.get(i));
         }
-        
+
         Map<Long, Fragment> fragmentsById = new HashMap<>();
         for (int i = 0; i < ids.size(); i++) {
             fragmentsById.put(ids.get(i), fragments.get(i));
@@ -655,7 +777,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
 
         if (categories != null) {
             List<AticCategorizedResults> l = new ArrayList<>();
-            
+
             for (CategorizedResults result : categories) {
                 ScoredID[] categoryIds = result.getFoundResourceIDs();
 
@@ -668,7 +790,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
                         }
                     }
                 }
-                
+
                 List<Fragment> fragmentList = new ArrayList<>();
                 if (categoryIds != null) {
                     for (ScoredID scoredId : categoryIds) {
@@ -682,19 +804,20 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
                 AticCategorizedResults aticCategorizedResults = new AticCategorizedResults(result.getCategory(), fragmentList);
                 l.add(aticCategorizedResults);
             }
-            
+
             aticQueryResultsBuilder.categorizedResults(l);
         }
 
         return aticQueryResultsBuilder.build();
     }
 
+    
     public void rebuildInvex() throws Exception {
         if (!isInvexAvailable()) {
             throw new IllegalStateException("Invex not loaded");
         }
-        
-        if(invexEmbedded != null) {
+
+        if (invexEmbedded != null) {
             invexEmbedded.shutdown();
             invexEmbedded = null;
         }
@@ -729,11 +852,11 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
                     StandardCopyOption.REPLACE_EXISTING
             );
         }
-        
+
         //cleanup
         File invexPath = new File(db.getFolder(), "invex");
         FileUtils.deleteQuietly(invexPath);
-        
+
         bootstrapInvex();
 
         invexEmbedded.bootstrap(targetDb);
@@ -4614,12 +4737,11 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
      */
     public synchronized void runRML(Node rmlProjectGraphNode, Node rmlProjectResource, int bufferSize, InvocationContext ctx) {
 
-        //TODO later from vocab class
-        Node stackTraceProperty = NodeFactory.createURI("urn:atic:ontology:stackTrace");
+        Node stackTraceProperty = ATIC.stackTrace.asNode();
         Node modifiedProperty = DCTerms.modified.asNode();
-        Node successfulProperty = NodeFactory.createURI("urn:atic:ontology:successful");
-        Node defaultGraphProperty = NodeFactory.createURI("urn:atic:ontology:defaultGraph");
-        Node clearGraphsProperty = NodeFactory.createURI("urn:atic:ontology:clearGraphs");
+        Node successfulProperty = ATIC.successful.asNode();
+        Node defaultGraphProperty = ATIC.defaultGraph.asNode();
+        Node clearGraphsProperty = ATIC.clearGraphs.asNode();
 
         AticGraph rmlProjectGraph = getGraph(rmlProjectGraphNode, ctx);
 
@@ -4820,7 +4942,7 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
         RDFS,
         OWL
     }
-    
+
     /**
      * Adds all triples from {@code inputGraph} to {@code targetGraph}, using the specified buffer size. Blank nodes are replaced with generated URIs to ensure
      * that they can be referenced as resources. All URI resources occurring as subjects or objects, including the generated URIs for blank nodes, are shared
@@ -4907,14 +5029,14 @@ public class SqliteAticDatasetGraph implements AticDatasetGraph, UserGroupManage
 
                 // Collect subject URI
                 if (subject.isURI()) {
-                    if(exclude == null || !exclude.test(subject)) {
+                    if (exclude == null || !exclude.test(subject)) {
                         shareResources.add(subject.getURI());
                     }
                 }
 
                 // Collect object URI
                 if (object.isURI()) {
-                    if(exclude == null || !exclude.test(object)) {
+                    if (exclude == null || !exclude.test(object)) {
                         shareResources.add(object.getURI());
                     }
                 }
