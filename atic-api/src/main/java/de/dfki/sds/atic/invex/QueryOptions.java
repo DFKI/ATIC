@@ -1,6 +1,8 @@
 package de.dfki.sds.atic.invex;
 
 import java.io.Serializable;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class QueryOptions implements Serializable {
 
@@ -108,5 +110,63 @@ public class QueryOptions implements Serializable {
 
     public void setSummarize(boolean summarize) {
         this.summarize = summarize;
+    }
+
+    //__________________________________________________________________________
+    // FROM JSON
+    //__________________________________________________________________________
+
+    /**
+     * Populates this instance from a JSON body.
+     * userID is intentionally NOT set here — it comes from the auth context.
+     *
+     * @param json JSON object containing the body of a request
+     */
+    public void fromJson(JSONObject json) {
+
+        if (json != null) {
+
+            if (json.has("queryProcessID") && !json.isNull("queryProcessID")) {
+                setQueryProcessID(json.getString("queryProcessID"));
+            }
+
+            if (json.has("searchString") && !json.isNull("searchString")) {
+                setSearchString(json.getString("searchString"));
+            }
+
+            if (json.has("limit") && !json.isNull("limit")) {
+                setLimit(json.getInt("limit"));
+            }
+
+            if (json.has("offset") && !json.isNull("offset")) {
+                setOffset(json.getInt("offset"));
+            }
+
+            if (json.has("typeFilter") && !json.isNull("typeFilter")) {
+                JSONArray arr = json.getJSONArray("typeFilter");
+                String[] types = new String[arr.length()];
+                for (int i = 0; i < arr.length(); i++) {
+                    types[i] = arr.getString(i);
+                }
+                setTypeFilter(types);
+            }
+
+            if (json.has("propertyFilter") && !json.isNull("propertyFilter")) {
+                JSONArray arr = json.getJSONArray("propertyFilter");
+                String[] props = new String[arr.length()];
+                for (int i = 0; i < arr.length(); i++) {
+                    props[i] = arr.getString(i);
+                }
+                setPropertyFilter(props);
+            }
+
+            if (json.has("doSemanticSimilaritySearch") && !json.isNull("doSemanticSimilaritySearch")) {
+                setDoSemanticSimilaritySearch(json.getBoolean("doSemanticSimilaritySearch"));
+            }
+
+            if (json.has("summarize") && !json.isNull("summarize")) {
+                setSummarize(json.getBoolean("summarize"));
+            }
+        }
     }
 }

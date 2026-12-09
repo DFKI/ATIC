@@ -113,6 +113,7 @@
 
 
 
+
                             <template v-if="operation === 'initialize'">
                                 <div class="col-12">
                                     <div class="d-flex align-items-center flex-wrap gap-3 border rounded px-2 py-2 bg-body-tertiary">
@@ -126,13 +127,13 @@
                                                 Limit
                                             </label>
                                             <input id="limit"
-                                                   type="number"
-                                                   class="form-control form-control-sm"
-                                                   style="width: 85px"
-                                                   v-model="limit"
-                                                   min="1"
-                                                   step="1"
-                                                   placeholder="Default">
+                                                    type="number"
+                                                    class="form-control form-control-sm"
+                                                    style="width: 85px"
+                                                    v-model="limit"
+                                                    min="1"
+                                                    step="1"
+                                                    placeholder="Default">
                                         </div>
 
                                         <div class="d-flex align-items-center gap-2">
@@ -140,25 +141,95 @@
                                                 Offset
                                             </label>
                                             <input id="offset"
-                                                   type="number"
-                                                   class="form-control form-control-sm"
-                                                   style="width: 85px"
-                                                   v-model="offset"
-                                                   min="0"
-                                                   step="1"
-                                                   placeholder="Default">
+                                                    type="number"
+                                                    class="form-control form-control-sm"
+                                                    style="width: 85px"
+                                                    v-model="offset"
+                                                    min="0"
+                                                    step="1"
+                                                    placeholder="Default">
                                         </div>
 
                                         <div class="form-check form-switch mb-0">
                                             <input id="autoContinue"
-                                                   type="checkbox"
-                                                   class="form-check-input"
-                                                   role="switch"
-                                                   v-model="autoContinue">
+                                                    type="checkbox"
+                                                    class="form-check-input"
+                                                    role="switch"
+                                                    v-model="autoContinue">
                                             <label for="autoContinue"
-                                                   class="form-check-label small">
+                                                    class="form-check-label small">
                                                 Auto-continue
                                             </label>
+                                        </div>
+
+                                        <div class="form-check form-switch mb-0">
+                                            <input id="semanticSearch"
+                                                    type="checkbox"
+                                                    class="form-check-input"
+                                                    role="switch"
+                                                    v-model="semanticSearch">
+                                            <label for="semanticSearch"
+                                                    class="form-check-label small">
+                                                Semantic similarity search
+                                            </label>
+                                        </div>
+
+                                        <div class="form-check form-switch mb-0">
+                                            <input id="summarize"
+                                                    type="checkbox"
+                                                    class="form-check-input"
+                                                    role="switch"
+                                                    v-model="summarize">
+                                            <label for="summarize"
+                                                    class="form-check-label small">
+                                                Summarize
+                                            </label>
+                                        </div>
+
+                                        <div class="d-flex align-items-center gap-2">
+                                            <label class="form-label small mb-0 text-nowrap">
+                                                Type filter
+                                            </label>
+                                            <input v-if="!typeFilterExpanded"
+                                                    type="text"
+                                                    class="form-control form-control-sm"
+                                                    :placeholder="typeFilterLines.length ? typeFilterLines.length + ' URI(s)' : 'Click to add'"
+                                                    readonly
+                                                    @click="typeFilterExpanded = true"
+                                                    style="width: 140px; cursor: pointer;"
+                                                    title="Click to enter URIs (one per line)">
+                                            <textarea v-else
+                                                    v-model="typeFilterText"
+                                                    class="form-control form-control-sm"
+                                                    rows="4"
+                                                    style="width: 260px; resize: vertical;"
+                                                    placeholder="One URI per line"
+                                                    @blur="typeFilterExpanded = false"
+                                                    @keydown.escape="typeFilterExpanded = false">
+                                            </textarea>
+                                        </div>
+
+                                        <div class="d-flex align-items-center gap-2">
+                                            <label class="form-label small mb-0 text-nowrap">
+                                                Property filter
+                                            </label>
+                                            <input v-if="!propertyFilterExpanded"
+                                                    type="text"
+                                                    class="form-control form-control-sm"
+                                                    :placeholder="propertyFilterLines.length ? propertyFilterLines.length + ' URI(s)' : 'Click to add'"
+                                                    readonly
+                                                    @click="propertyFilterExpanded = true"
+                                                    style="width: 160px; cursor: pointer;"
+                                                    title="Click to enter URIs (one per line)">
+                                            <textarea v-else
+                                                    v-model="propertyFilterText"
+                                                    class="form-control form-control-sm"
+                                                    rows="4"
+                                                    style="width: 260px; resize: vertical;"
+                                                    placeholder="One URI per line"
+                                                    @blur="propertyFilterExpanded = false"
+                                                    @keydown.escape="propertyFilterExpanded = false">
+                                            </textarea>
                                         </div>
                                     </div>
                                 </div>
@@ -177,12 +248,12 @@
                                                 Query process ID
                                             </label>
                                             <input id="queryProcessID"
-                                                   type="text"
-                                                   class="form-control form-control-sm"
-                                                   v-model="queryProcessID"
-                                                   placeholder="Enter query process ID"
-                                                   style="width: 38ch"
-                                                   required>
+                                                    type="text"
+                                                    class="form-control form-control-sm"
+                                                    v-model="queryProcessID"
+                                                    placeholder="Enter query process ID"
+                                                    style="width: 38ch"
+                                                    required>
                                         </div>
                                     </div>
                                 </div>
@@ -239,9 +310,9 @@
                     <button class="btn btn-sm btn-outline-secondary ms-auto"
                             @click="showJson = !showJson">
                         <i :class="showJson
-                           ? 'fa fa-table'
-                           : 'fa fa-code'"
-                           class="me-1"></i>
+                       ? 'fa fa-table'
+                       : 'fa fa-code'"
+                       class="me-1"></i>
                         {{ showJson ? 'Show table' : 'Show JSON' }}
                     </button>
                 </div>
@@ -364,13 +435,21 @@ createApp({
             limit: 20,
             offset: '',
 
+            // Filter fields
+            typeFilterText: '',
+            typeFilterExpanded: false,
+            propertyFilterText: '',
+            propertyFilterExpanded: false,
+
             querying: false,
             queryMessage: '',
             querySuccess: false,
             queryResult: null,
             showJson: false,
 
-            autoContinue: true
+            autoContinue: true,
+            semanticSearch: false,
+            summarize: false
         };
     },
 
@@ -378,6 +457,20 @@ createApp({
         foundNodes() {
             const nodes = this.queryResult?.foundNodes;
             return Array.isArray(nodes) ? nodes : [];
+        },
+
+        typeFilterLines() {
+            return this.typeFilterText
+                    .split('\n')
+                    .map(l => l.trim())
+                    .filter(l => l.length > 0);
+        },
+
+        propertyFilterLines() {
+            return this.propertyFilterText
+                    .split('\n')
+                    .map(l => l.trim())
+                    .filter(l => l.length > 0);
         }
     },
 
@@ -486,6 +579,28 @@ createApp({
 
                     body.offset = value;
                 }
+
+                // Semantic similarity search
+                if (this.semanticSearch) {
+                    body.doSemanticSimilaritySearch = true;
+                }
+
+                // Summarize
+                if (this.summarize) {
+                    body.summarize = true;
+                }
+
+                // Type filter (as JSON array)
+                const typeFilter = this.typeFilterLines;
+                if (typeFilter.length > 0) {
+                    body.typeFilter = typeFilter;
+                }
+
+                // Property filter (as JSON array)
+                const propertyFilter = this.propertyFilterLines;
+                if (propertyFilter.length > 0) {
+                    body.propertyFilter = propertyFilter;
+                }
             } else if (this.operation === 'continue') {
                 if (!this.queryProcessID.trim()) {
                     this.queryMessage = 'Query process ID is required.';
@@ -578,6 +693,12 @@ createApp({
             this.queryProcessID = '';
             this.limit = '';
             this.offset = '';
+            this.typeFilterText = '';
+            this.typeFilterExpanded = false;
+            this.propertyFilterText = '';
+            this.propertyFilterExpanded = false;
+            this.semanticSearch = false;
+            this.summarize = false;
             this.queryMessage = '';
             this.queryResult = null;
             this.querySuccess = false;
@@ -596,5 +717,3 @@ createApp({
 
     </body>
 </html>
-
-
