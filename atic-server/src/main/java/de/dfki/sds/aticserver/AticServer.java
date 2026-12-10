@@ -60,8 +60,44 @@ public class AticServer {
 
     private static final Logger LOGGER = Logger.getLogger(AticServer.class.getName());
 
+    private static final long startMillis = System.currentTimeMillis();
+
     public static final String ATIC_ADMIN_SECRET_ENV = "ATIC_ADMIN_SECRET";
     public static final String JWT_SECRET_ENV = "JWT_SECRET";
+
+    /**
+     * Returns the formatted uptime since server start.
+     */
+    public static String getUptime() {
+        Duration elapsed = Duration.ofMillis(System.currentTimeMillis() - startMillis);
+        long days = elapsed.toDays();
+        long hours = elapsed.toHours() % 24;
+        long minutes = elapsed.toMinutes() % 60;
+        long seconds = elapsed.getSeconds() % 60;
+
+        StringBuilder sb = new StringBuilder();
+        if (days > 0) {
+            sb.append(days).append("d ");
+        }
+        if (hours > 0 || days > 0) {
+            sb.append(hours).append("h ");
+        }
+        if (minutes > 0 || hours > 0 || days > 0) {
+            sb.append(minutes).append("m ");
+        }
+        sb.append(seconds).append("s");
+        return sb.toString();
+    }
+
+    /**
+     * Returns the server start time as a formatted date string.
+     */
+    public static String getStartTime() {
+        java.time.Instant instant = java.time.Instant.ofEpochMilli(startMillis);
+        java.time.ZoneId zoneId = java.time.ZoneId.systemDefault();
+        return java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z")
+                .format(instant.atZone(zoneId));
+    }
 
     private Javalin app;
 
