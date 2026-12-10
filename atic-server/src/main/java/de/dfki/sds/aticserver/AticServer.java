@@ -110,6 +110,8 @@ public class AticServer {
         capBuilder.invexEnabled(config.isInvexEnabled());
 
         datasetGraph = new SqliteAticDatasetGraph(database, rdfPatchWriter, capBuilder.build());
+        
+        LOGGER.info(() -> "isInvexAvailable: " + datasetGraph.isInvexAvailable());
     }
 
     private void logStartup() {

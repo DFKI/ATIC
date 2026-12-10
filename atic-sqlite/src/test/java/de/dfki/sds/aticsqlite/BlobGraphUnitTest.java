@@ -3,6 +3,7 @@ package de.dfki.sds.aticsqlite;
 import de.dfki.sds.atic.ac.User;
 import de.dfki.sds.atic.ac.UserGroupManagement;
 import de.dfki.sds.atic.jenatic.InvocationContext;
+import de.dfki.sds.atic.vocab.ATIC;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -647,8 +648,8 @@ class BlobGraphUnitTest {
         // Define predicate nodes we expect to find
         Node rdfType = NodeFactory.createURI("http://www.w3.org/1999/02/22-rdf-syntax-ns#type");
         Node nfoFileName = NodeFactory.createURI("http://www.semanticdesktop.org/ontologies/2007/03/22/nfo#fileName");
-        Node aticSha256 = NodeFactory.createURI("urn:atic:ontology:sha256");
-        Node aticMimeType = NodeFactory.createURI("urn:atic:ontology:mimeType");
+        Node aticSha256 = ATIC.sha256.asNode();
+        Node aticMimeType = ATIC.mimeType.asNode();
 
         dataset.executeWrite(() -> {
             // 1. Alice uploads a file

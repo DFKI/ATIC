@@ -1120,20 +1120,8 @@ public class AticRoutes {
 
         } else if (operation.equals("initialize")) {
 
-            //TODO later maybe fromJson impl in QueryOptions
             QueryOptions qo = new QueryOptions();
-            if (body.has("queryProcessID") && !body.isNull("queryProcessID")) {
-                qo.setQueryProcessID(body.getString("queryProcessID"));
-            }
-            if (body.has("searchString") && !body.isNull("searchString")) {
-                qo.setSearchString(body.getString("searchString"));
-            }
-            if (body.has("limit") && !body.isNull("limit")) {
-                qo.setLimit(body.getInt("limit"));
-            }
-            if (body.has("offset") && !body.isNull("offset")) {
-                qo.setOffset(body.getInt("offset"));
-            }
+            qo.fromJson(body);
 
             //from auth
             qo.setUserID(userId);
@@ -1179,7 +1167,8 @@ public class AticRoutes {
                 obj.put("categoryName", catResult.getCategoryName());
                 JSONArray fragmentArray = new JSONArray();
                 for(Fragment f : catResult.getFragments()) {
-                    fragmentArray.put(f.toJsonFragment(ictx.getLocale()));
+                    JSONObject fragObj = f.toJsonFragment(ictx.getLocale());
+                    fragmentArray.put(fragObj);
                 }
                 obj.put("fragments", fragmentArray);
                 
