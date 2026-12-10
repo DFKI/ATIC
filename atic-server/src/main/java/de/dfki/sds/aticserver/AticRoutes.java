@@ -388,10 +388,27 @@ public class AticRoutes {
 
     private void getAbout(Context ctx) throws IOException {
         StringBuilder sb = new StringBuilder();
+        
         sb.append(Main.ASCII_LOGO).append("\n");
-        sb.append(Utils.getVersion()).append("\n");
         sb.append("https://github.com/DFKI/ATIC").append("\n\n");
+        
+        sb.append("== Instance ==\n\n");
         sb.append("Instance Name: ").append(config.instanceName).append("\n");
+        sb.append("Home: ").append(config.home.getAbsolutePath()).append("\n");
+        sb.append("\n");
+        
+        sb.append("== Build ==\n\n");
+        sb.append("Version: ").append(Utils.getVersion()).append("\n");
+        sb.append("Commit: ").append(Utils.getGitHash()).append("\n");
+        sb.append("Build Date: ").append(Utils.getBuildDate()).append("\n");
+        sb.append("\n");
+        
+        sb.append("== Runtime ==\n\n");
+        sb.append("Uptime: ").append(AticServer.getUptime()).append(" (since ").append(AticServer.getStartTime()).append(")\n");
+        sb.append("Memory: ").append(Utils.getMemoryUsage()).append("\n");
+        sb.append("Java: ").append(Utils.getJavaVersion()).append(" (").append(Utils.getOsName()).append(" ").append(Utils.getOsVersion()).append(")\n");
+        sb.append("\n");
+        
         ctx.contentType(ContentType.TEXT_PLAIN);
         ctx.result(sb.toString());
     }
